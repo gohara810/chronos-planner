@@ -1,0 +1,2791 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Chronos Planner - スケジュール＆計画管理</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Vue 3 -->
+    <script src="https://unpkg.com/vue@3/dist/vue.global.js"></script>
+    <!-- Lucide Icons -->
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <!-- Google Fonts -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@300;400;500;600;700&family=Noto+Sans+JP:wght@300;400;500;700&display=swap" rel="stylesheet">
+    
+    <!-- Google Identity Services & GAPI for Google Calendar -->
+    <script src="https://accounts.google.com/gsi/client" async defer></script>
+    <script src="https://apis.google.com/js/api.js" async defer></script>
+
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['Plus Jakarta Sans', 'Noto Sans JP', 'sans-serif'],
+                    }
+                }
+            }
+        }
+    </script>
+    <style>
+        [v-cloak] { display: none; }
+        ::-webkit-scrollbar {
+            width: 6px;
+            height: 6px;
+        }
+        ::-webkit-scrollbar-track {
+            background: #f1f5f9;
+        }
+        ::-webkit-scrollbar-thumb {
+            background: #cbd5e1;
+            border-radius: 4px;
+        }
+        ::-webkit-scrollbar-thumb:hover {
+            background: #94a3b8;
+        }
+        /* ドラッグ中の視覚効果 */
+        .dragging {
+            opacity: 0.5;
+            transform: scale(0.98);
+        }
+    </style>
+</head>
+<body class="bg-slate-50 text-slate-800 font-sans antialiased min-h-screen">
+
+<div id="app" v-cloak class="flex flex-col md:flex-row min-h-screen">
+    
+    <!-- トースト通知システム -->
+    <transition enter-active-class="transform ease-out duration-300 transition"
+                enter-from-class="translate-y-2 opacity-0 sm:translate-y-0 sm:translate-x-2"
+                enter-to-class="translate-y-0 opacity-100 sm:translate-x-0"
+                leave-active-class="transition ease-in duration-100"
+                leave-from-class="opacity-100"
+                leave-to-class="opacity-0">
+        <div v-if="toast.show" class="fixed top-4 right-4 z-50 max-w-sm w-full bg-slate-900 text-white shadow-2xl rounded-2xl pointer-events-auto overflow-hidden border border-slate-700/50 flex p-4 gap-3 items-start">
+            <div class="p-1 bg-indigo-600/20 text-indigo-400 rounded-lg">
+                <i data-lucide="info" class="w-5 h-5"></i>
+            </div>
+            <div class="flex-1">
+                <p class="text-xs font-bold text-slate-400">システム通知</p>
+                <p class="text-xs text-white mt-0.5 font-medium leading-relaxed">{{ toast.message }}</p>
+            </div>
+            <button @click="toast.show = false" class="text-slate-400 hover:text-white transition-colors">
+                <i data-lucide="x" class="w-4 h-4"></i>
+            </button>
+        </div>
+    </transition>
+
+    <!-- サイドバー -->
+    <aside class="w-full md:w-64 bg-slate-900 text-white flex flex-col shrink-0">
+        <div class="p-6 border-b border-slate-800">
+            <div class="flex items-center justify-between">
+                <div class="flex items-center gap-3">
+                    <div class="p-2 bg-indigo-600 rounded-lg text-white">
+                        <i data-lucide="calendar-range" class="w-6 h-6"></i>
+                    </div>
+                    <div>
+                        <h1 class="font-bold text-lg leading-none">Chronos</h1>
+                        <span class="text-xs text-slate-400">Planner & Schedule</span>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 同期ステータスバッジ -->
+            <div @click="isShareModalOpen = true" class="mt-4 flex items-center justify-between bg-slate-800 hover:bg-slate-750 border border-slate-700/50 p-2.5 rounded-xl cursor-pointer transition-colors group">
+                <div class="flex items-center gap-2">
+                    <span class="relative flex h-2.5 w-2.5">
+                        <span :class="['absolute inline-flex h-full w-full rounded-full opacity-75', currentRoomId ? 'animate-ping bg-emerald-400' : 'bg-amber-400']"></span>
+                        <span :class="['relative inline-flex rounded-full h-2.5 w-2.5', currentRoomId ? 'bg-emerald-500' : 'bg-amber-500']"></span>
+                    </span>
+                    <div class="text-left">
+                        <p class="text-[10px] text-slate-400 font-bold leading-none">同期状態</p>
+                        <p class="text-xs font-bold mt-0.5" :class="currentRoomId ? 'text-emerald-400' : 'text-amber-400'">
+                            {{ currentRoomId ? 'リアルタイム同期中' : 'ローカル保存のみ' }}
+                        </p>
+                    </div>
+                </div>
+                <i data-lucide="settings" class="w-4 h-4 text-slate-400 group-hover:text-white transition-colors"></i>
+            </div>
+            
+            <div v-if="currentRoomId" class="mt-2 bg-emerald-950/40 border border-emerald-900/30 text-emerald-400 px-3 py-1.5 rounded-lg flex items-center justify-between text-xs font-bold">
+                <span class="text-[10px] text-emerald-500 uppercase">部屋コード:</span>
+                <span class="tracking-wider">{{ currentRoomId }}</span>
+            </div>
+        </div>
+
+        <!-- ナビゲーション -->
+        <nav class="flex-1 p-4 space-y-1">
+            <button @click="currentTab = 'dashboard'" 
+                :class="['w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium transition-all duration-200', 
+                         currentTab === 'dashboard' ? 'bg-indigo-600 text-white shadow-lg shadow-indigo-600/20' : 'text-slate-400 hover:bg-slate-800 hover:text-white']">
+                <i data-lucide="layout-dashboard" class="w-5 h-5"></i>
+                ダッシュボード
+            </button>
+            <button @click="currentTab = 'calendar'" 
+                :class="['w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium transition-all duration-200', 
+                         currentTab === 'calendar' ? 'bg-indigo-600 text-white shadow-lg shadow-indigo-600/20' : 'text-slate-400 hover:bg-slate-800 hover:text-white']">
+                <i data-lucide="calendar" class="w-5 h-5"></i>
+                カレンダー
+            </button>
+            <button @click="currentTab = 'projects'" 
+                :class="['w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium transition-all duration-200', 
+                         currentTab === 'projects' ? 'bg-indigo-600 text-white shadow-lg shadow-indigo-600/20' : 'text-slate-400 hover:bg-slate-800 hover:text-white']">
+                <i data-lucide="kanban-square" class="w-5 h-5"></i>
+                計画・プロジェクト
+            </button>
+            <!-- メモ機能・かんばんタスクを管理する独立タブ -->
+            <button @click="currentTab = 'notes'" 
+                :class="['w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium transition-all duration-200', 
+                         currentTab === 'notes' ? 'bg-indigo-600 text-white shadow-lg shadow-indigo-600/20' : 'text-slate-400 hover:bg-slate-800 hover:text-white']">
+                <i data-lucide="trello" class="w-5 h-5"></i>
+                かんばんメモ ＆ 共有リンク
+                <span class="ml-auto text-[10px] bg-indigo-500 text-white font-bold px-1.5 py-0.5 rounded-full">{{ scrapNotes.length }}</span>
+            </button>
+        </nav>
+
+        <!-- クイックサマリー ＆ バックアップ -->
+        <div class="p-4 border-t border-slate-800 text-xs text-slate-400 space-y-3">
+            <div class="bg-slate-800/50 p-3 rounded-lg">
+                <p class="font-medium text-slate-300 mb-1 font-bold">プロジェクト進捗</p>
+                <div class="flex items-center gap-2">
+                    <div class="w-full bg-slate-700 h-2 rounded-full overflow-hidden">
+                        <div class="bg-indigo-500 h-full transition-all duration-500" :style="{ width: averageProgress + '%' }"></div>
+                    </div>
+                    <span class="shrink-0">{{ averageProgress }}%</span>
+                </div>
+            </div>
+
+            <!-- 同期共有ツールを開くボタン -->
+            <button @click="isShareModalOpen = true" class="w-full flex items-center justify-center gap-2 bg-emerald-600/10 hover:bg-emerald-600/20 text-emerald-400 hover:text-emerald-300 px-3 py-2.5 rounded-xl text-xs font-bold border border-emerald-500/20 transition-all shadow-sm">
+                <i data-lucide="smartphone-nfc" class="w-4 h-4"></i>
+                マルチ端末で同期・共有
+            </button>
+
+            <!-- バックアップ・連携ツールを開くボタン -->
+            <button @click="isSyncModalOpen = true" class="w-full flex items-center justify-center gap-2 bg-slate-800 hover:bg-slate-750 text-slate-300 px-3 py-2 rounded-lg text-xs font-bold border border-slate-700/50 transition-colors">
+                <i data-lucide="cloud-lightning" class="w-3.5 h-3.5"></i>
+                バックアップ・エクスポート
+            </button>
+
+            <!-- テストデータ・リセット -->
+            <button @click="resetToDefaultData" class="w-full flex items-center justify-center gap-2 bg-slate-800 hover:bg-slate-700 text-slate-400 hover:text-white px-3 py-1.5 rounded-lg text-[11px] font-medium border border-slate-700 transition-colors">
+                <i data-lucide="rotate-ccw" class="w-3 h-3"></i>
+                サンプルデータを復元
+            </button>
+            <div class="text-center py-2 text-[10px]">
+                <p>&copy; 2026 Chronos Planner</p>
+            </div>
+        </div>
+    </aside>
+
+    <!-- メインコンテンツ -->
+    <main class="flex-1 flex flex-col overflow-x-hidden">
+        <!-- ヘッダー -->
+        <header class="bg-white border-b border-slate-200 px-6 py-4 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+            <div>
+                <div class="flex items-center gap-2">
+                    <h2 class="text-xl font-bold text-slate-900">{{ tabTitle }}</h2>
+                    <span v-if="currentRoomId" class="text-[11px] bg-emerald-50 text-emerald-700 font-bold px-2.5 py-0.5 rounded-full border border-emerald-200/50 flex items-center gap-1">
+                        <span class="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse"></span> クラウド常時同期中
+                    </span>
+                    <span v-else class="text-[11px] bg-slate-100 text-slate-600 font-medium px-2 py-0.5 rounded-full">ローカル保存中</span>
+                </div>
+                <p class="text-xs text-slate-500">{{ formattedToday }}</p>
+            </div>
+            <div class="flex flex-wrap items-center gap-2.5">
+                <!-- Googleカレンダー同期トリガー -->
+                <button v-if="currentTab === 'calendar'" @click="syncGoogleCalendar" :disabled="isGoogleSyncing" class="flex items-center gap-1.5 bg-sky-50 hover:bg-sky-100 text-sky-700 px-3.5 py-2 rounded-xl text-xs font-bold transition-all border border-sky-200/60 shadow-sm disabled:opacity-50">
+                    <i data-lucide="refresh-cw" :class="['w-4 h-4', isGoogleSyncing ? 'animate-spin' : '']"></i>
+                    GCalから同期
+                </button>
+                <button @click="openEventModal()" class="flex items-center gap-2 bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-2 rounded-xl text-xs font-medium transition-colors shadow-sm">
+                    <i data-lucide="plus" class="w-4 h-4"></i>
+                    予定を追加
+                </button>
+                <button @click="openProjectModal()" class="flex items-center gap-2 bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2 rounded-xl text-xs font-medium transition-colors shadow-sm">
+                    <i data-lucide="folder-plus" class="w-4 h-4"></i>
+                    プロジェクト追加
+                </button>
+                <button @click="isShareModalOpen = true" class="flex items-center gap-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 px-3 py-2 rounded-xl text-xs font-medium transition-colors border border-slate-200">
+                    <i data-lucide="share-2" class="w-3.5 h-3.5 text-indigo-600"></i>
+                    同期共有設定
+                </button>
+            </div>
+        </header>
+
+        <!-- 各コンテンツエリア -->
+        <div class="flex-1 p-6 overflow-y-auto">
+            
+            <!-- 1. ダッシュボードビュー -->
+            <div v-if="currentTab === 'dashboard'" class="space-y-6">
+                <!-- 共有案内バナー (未同期時のみ) -->
+                <div v-if="!currentRoomId" class="bg-gradient-to-r from-indigo-50 to-emerald-50 p-4 rounded-2xl border border-indigo-100/50 flex flex-col md:flex-row items-center justify-between gap-4 shadow-sm">
+                    <div class="flex items-center gap-3">
+                        <div class="p-3 bg-white rounded-xl text-indigo-600 shadow-sm shrink-0">
+                            <i data-lucide="tablet-smartphone" class="w-6 h-6"></i>
+                        </div>
+                        <div>
+                            <h4 class="font-bold text-slate-800 text-sm">スマホや他のパソコンでも同じ予定を見たいですか？</h4>
+                            <p class="text-xs text-slate-500 mt-0.5">共有コードを発行するだけで、異なるデバイス間でカレンダーやプロジェクト計画を自動で完全同期できます。</p>
+                        </div>
+                    </div>
+                    <button @click="isShareModalOpen = true" class="bg-slate-900 hover:bg-slate-800 text-white px-4 py-2 rounded-xl text-xs font-bold transition-all shadow-md shrink-0">
+                        共有コードを発行して同期する
+                    </button>
+                </div>
+
+                <!-- クイック統計 -->
+                <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                    <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm flex items-center gap-4">
+                        <div class="p-3 bg-blue-50 text-blue-600 rounded-xl">
+                            <i data-lucide="calendar-days" class="w-6 h-6"></i>
+                        </div>
+                        <div>
+                            <p class="text-xs text-slate-500 font-medium">本日の予定（GCal込）</p>
+                            <h3 class="text-2xl font-bold text-slate-800">{{ todayEvents.length }} 件</h3>
+                        </div>
+                    </div>
+                    <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm flex items-center gap-4">
+                        <div class="p-3 bg-amber-50 text-amber-600 rounded-xl">
+                            <i data-lucide="list-todo" class="w-6 h-6"></i>
+                        </div>
+                        <div>
+                            <p class="text-xs text-slate-500 font-medium">未完了タスク</p>
+                            <h3 class="text-2xl font-bold text-slate-800">{{ incompleteTasksCount }} 件</h3>
+                        </div>
+                    </div>
+                    <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm flex items-center gap-4">
+                        <div class="p-3 bg-emerald-50 text-emerald-600 rounded-xl">
+                            <i data-lucide="check-circle" class="w-6 h-6"></i>
+                        </div>
+                        <div>
+                            <p class="text-xs text-slate-500 font-medium">進行中のプロジェクト</p>
+                            <h3 class="text-2xl font-bold text-slate-800">{{ activeProjectsCount }} 件</h3>
+                        </div>
+                    </div>
+                    <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm flex items-center gap-4">
+                        <div class="p-3 bg-purple-50 text-purple-600 rounded-xl">
+                            <i data-lucide="file-symlink" class="w-6 h-6"></i>
+                        </div>
+                        <div>
+                            <p class="text-xs text-slate-500 font-medium">共有ドライブファイル</p>
+                            <h3 class="text-2xl font-bold text-slate-800">{{ driveLinks.length }} 件</h3>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- メインダッシュボードグリッド -->
+                <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+                    <!-- 今日の予定 -->
+                    <div class="lg:col-span-2 space-y-6">
+                        <div class="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm">
+                            <div class="flex items-center justify-between mb-4">
+                                <h3 class="text-base font-bold text-slate-800 flex items-center gap-2">
+                                    <i data-lucide="clock" class="w-5 h-5 text-indigo-500"></i>
+                                    本日のタイムライン
+                                </h3>
+                                <div class="flex items-center gap-2">
+                                    <button @click="isSyncModalOpen = true" class="text-xs text-indigo-600 font-semibold bg-indigo-50 hover:bg-indigo-100 px-2.5 py-1 rounded-full transition-colors flex items-center gap-1">
+                                        <i data-lucide="refresh-cw" class="w-3 h-3 animate-spin" style="animation-duration: 3s"></i>
+                                        外部カレンダー連携
+                                    </button>
+                                </div>
+                            </div>
+
+                            <div v-if="todayEvents.length === 0" class="text-center py-12 text-slate-400">
+                                <i data-lucide="smile" class="w-12 h-12 mx-auto mb-3 opacity-50"></i>
+                                <p class="text-sm">今日の予定は登録されていません。</p>
+                                <button @click="openEventModal(getTodayYMD())" class="mt-3 text-xs text-indigo-600 hover:underline font-medium">最初の予定を追加</button>
+                            </div>
+
+                            <div v-else class="relative pl-6 border-l-2 border-slate-100 space-y-6">
+                                <div v-for="event in sortedTodayEvents" :key="event.id" class="relative">
+                                    <div :class="['absolute -left-[31px] top-1.5 w-4 h-4 rounded-full border-4 border-white shadow-sm', getCategoryBg(event.category)]"></div>
+                                    <div class="bg-slate-50 hover:bg-slate-100/80 p-4 rounded-xl transition-colors border border-slate-100 flex flex-col sm:flex-row justify-between sm:items-start gap-4">
+                                        <div class="space-y-1.5 flex-1 min-w-0">
+                                            <div class="flex items-center gap-2 flex-wrap">
+                                                <span class="text-xs font-bold text-slate-500">{{ event.time || '終日' }}</span>
+                                                <span :class="['text-[10px] px-2 py-0.5 rounded-full font-bold', getCategoryTagClass(event.category)]">
+                                                    {{ getCategoryLabel(event.category) }}
+                                                </span>
+                                            </div>
+                                            <h4 class="font-bold text-slate-800 text-sm truncate">{{ event.title }}</h4>
+                                            <p v-if="event.description" class="text-xs text-slate-500 line-clamp-2">{{ event.description }}</p>
+                                            
+                                            <!-- 予定に紐づくファイルリンク表示 -->
+                                            <div v-if="event.fileUrl" class="pt-1">
+                                                <a :href="event.fileUrl" target="_blank" class="inline-flex items-center gap-1.5 bg-indigo-50 border border-indigo-100 hover:bg-indigo-100/80 text-indigo-700 px-2.5 py-1 rounded-lg text-xs font-bold transition-all max-w-full">
+                                                    <i :data-lucide="getDriveIcon(event.fileUrl)" class="w-3.5 h-3.5"></i>
+                                                    <span class="truncate">関連共有ファイルを開く</span>
+                                                    <i data-lucide="external-link" class="w-3 h-3 text-indigo-400"></i>
+                                                </a>
+                                            </div>
+                                        </div>
+                                        <div class="flex items-center gap-1 self-end sm:self-auto shrink-0 border-t sm:border-t-0 pt-2 sm:pt-0">
+                                            <!-- Googleカレンダーにワンクリック追加ボタン（GCalインポートでない場合のみ表示） -->
+                                            <a v-if="event.category !== 'google-calendar'" :href="getGoogleCalendarUrl(event)" target="_blank" class="p-1 hover:bg-slate-200 rounded text-slate-500 hover:text-blue-600 transition-colors flex items-center gap-1" title="Googleカレンダーに登録">
+                                                <svg class="w-3.5 h-3.5 fill-current" viewBox="0 0 24 24">
+                                                    <path d="M19 3h-1V1h-2v2H8V1H6v2H5c-1.11 0-1.99.9-1.99 2L3 19c0 1.1.89 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm0 16H5V8h14v11zM7 10h5v5H7z"/>
+                                                </svg>
+                                                <span class="text-[10px] font-semibold">GCalに追加</span>
+                                            </a>
+                                            <span v-if="event.category !== 'google-calendar'" class="text-slate-300 mx-0.5">|</span>
+                                            
+                                            <!-- 編集・削除（Googleカレンダー由来は書き換え不可） -->
+                                            <button v-if="event.category !== 'google-calendar' && !event.isProjectTask" @click="editEvent(event)" class="p-1 hover:bg-slate-200 rounded text-slate-400 hover:text-slate-600 transition-colors">
+                                                <i data-lucide="pencil" class="w-3.5 h-3.5"></i>
+                                            </button>
+                                            <button v-if="event.category !== 'google-calendar' && !event.isProjectTask" @click="deleteEvent(event.id)" class="p-1 hover:bg-red-50 rounded text-slate-400 hover:text-red-500 transition-colors">
+                                                <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+                                            </button>
+                                            <span :class="['text-[10px] bg-sky-50 px-2 py-1 rounded font-bold', event.category === 'google-calendar' ? 'text-sky-600' : 'hidden']">Google同期データ</span>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- 進行中のプロジェクトリスト -->
+                        <div class="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm">
+                            <h3 class="text-base font-bold text-slate-800 mb-4 flex items-center gap-2">
+                                <i data-lucide="milestone" class="w-5 h-5 text-emerald-500"></i>
+                                注力プロジェクト
+                            </h3>
+                            <div v-if="projects.length === 0" class="text-center py-8 text-slate-400 text-sm">
+                                プロジェクトがありません。新規計画を立ち上げましょう。
+                            </div>
+                            <div v-else class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                <div v-for="project in projects.slice(0, 4)" :key="project.id" class="p-4 border border-slate-100 rounded-xl bg-slate-50/50 hover:bg-slate-50 transition-colors flex flex-col justify-between">
+                                    <div>
+                                        <div class="flex justify-between items-start mb-2">
+                                            <span :class="['text-[10px] font-bold px-2 py-0.5 rounded-full', project.colorClass || 'bg-slate-100 text-slate-700']">
+                                                {{ project.category || '一般' }}
+                                            </span>
+                                            <span class="text-xs text-slate-400 font-medium">{{ project.endDate }} 締切</span>
+                                        </div>
+                                        <h4 class="font-bold text-slate-800 text-sm mb-1 truncate">{{ project.title }}</h4>
+                                        <p class="text-xs text-slate-500 line-clamp-2 mb-3">{{ project.description }}</p>
+                                        
+                                        <!-- プロジェクト関連共有フォルダ -->
+                                        <div v-if="project.fileUrl" class="mb-3">
+                                            <a :href="project.fileUrl" target="_blank" class="inline-flex items-center gap-1 bg-white hover:bg-white text-indigo-600 px-2 py-1 rounded-md text-[10px] font-bold border border-slate-200 shadow-sm truncate max-w-full">
+                                                <i :data-lucide="getDriveIcon(project.fileUrl)" class="w-3.5 h-3.5 shrink-0"></i>
+                                                <span class="truncate">共有ドライブフォルダ</span>
+                                                <i data-lucide="external-link" class="w-2.5 h-2.5 shrink-0 opacity-60"></i>
+                                            </a>
+                                        </div>
+                                    </div>
+                                    <div class="space-y-1">
+                                        <div class="flex justify-between text-xs font-semibold text-slate-600">
+                                            <span>進捗</span>
+                                            <span>{{ calculateProjectProgress(project) }}%</span>
+                                        </div>
+                                        <div class="w-full bg-slate-200 h-2 rounded-full overflow-hidden">
+                                            <div :class="['h-full transition-all duration-500', getProjectBarColor(project.colorClass)]" :style="{ width: calculateProjectProgress(project) + '%' }"></div>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- やること(ToDo)リスト -->
+                    <div class="space-y-6">
+                        <div class="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm flex flex-col h-full">
+                            <div class="flex items-center justify-between mb-4">
+                                <h3 class="text-base font-bold text-slate-800 flex items-center gap-2">
+                                    <i data-lucide="check-square" class="w-5 h-5 text-amber-500"></i>
+                                    クイックタスク
+                                </h3>
+                                <span class="text-xs font-bold text-slate-400">合計 {{ quickTasks.length }} 件</span>
+                            </div>
+
+                            <!-- タスク追加インプット -->
+                            <form @submit.prevent="addQuickTask" class="flex gap-2 mb-4">
+                                <input type="text" v-model="newQuickTaskText" placeholder="新しいタスクを入力..." class="flex-1 bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500 transition-all">
+                                <button type="submit" class="bg-slate-900 hover:bg-slate-800 text-white p-2 rounded-xl transition-colors">
+                                    <i data-lucide="plus" class="w-4 h-4"></i>
+                                </button>
+                            </form>
+
+                            <!-- タスクリスト -->
+                            <div class="space-y-2 overflow-y-auto max-h-[380px] pr-1">
+                                <div v-if="quickTasks.length === 0" class="text-center py-12 text-slate-400 text-xs">
+                                    タスクがありません。
+                                </div>
+                                <div v-for="task in quickTasks" :key="task.id" class="flex items-center justify-between p-3 bg-slate-50 hover:bg-slate-100/70 rounded-xl transition-all border border-slate-100 group">
+                                    <div class="flex items-center gap-3">
+                                        <button type="button" @click="toggleQuickTask(task.id)" class="shrink-0 focus:outline-none">
+                                            <i v-if="task.completed" data-lucide="check-circle" class="w-5 h-5 text-emerald-500 fill-emerald-50"></i>
+                                            <i v-else data-lucide="circle" class="w-5 h-5 text-slate-300 hover:text-slate-400"></i>
+                                        </button>
+                                        <span :class="['text-xs text-slate-700 font-medium break-all', task.completed ? 'line-through text-slate-400' : '']">{{ task.text }}</span>
+                                    </div>
+                                    <button @click="deleteQuickTask(task.id)" class="opacity-0 group-hover:opacity-100 p-1 text-slate-400 hover:text-red-500 transition-all">
+                                        <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 2. カレンダービュー -->
+            <div v-if="currentTab === 'calendar'" class="space-y-6">
+                <!-- Googleカレンダー同期設定パネル -->
+                <div class="bg-sky-50 border border-sky-100 p-4 rounded-2xl shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-4">
+                    <div class="flex gap-3 items-start md:items-center">
+                        <div class="p-2.5 bg-white text-sky-600 rounded-xl shadow-sm">
+                            <i data-lucide="calendar-plus" class="w-5 h-5"></i>
+                        </div>
+                        <div>
+                            <h4 class="text-sm font-bold text-slate-800">Googleカレンダーとのリアルタイム連携</h4>
+                            <p class="text-xs text-slate-500 mt-0.5">Google Calendar APIを利用してご自身のGoogleアカウントのカレンダー情報をフェッチし、このカレンダー上に統合して表示できます。</p>
+                        </div>
+                    </div>
+                    <div class="flex gap-2">
+                        <button @click="isGoogleConfigModalOpen = true" class="bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5">
+                            <i data-lucide="settings" class="w-4 h-4"></i>
+                            API連携設定
+                        </button>
+                        <button @click="syncGoogleCalendar" :disabled="isGoogleSyncing" class="bg-sky-600 hover:bg-sky-700 text-white px-4 py-2 rounded-xl text-xs font-bold transition-all shadow-md shadow-sky-600/10 flex items-center gap-1.5 disabled:opacity-50">
+                            <i data-lucide="refresh-cw" :class="['w-4 h-4', isGoogleSyncing ? 'animate-spin' : '']"></i>
+                            予定を取り込む
+                        </button>
+                    </div>
+                </div>
+
+                <!-- カレンダーコントロール -->
+                <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm flex flex-col sm:flex-row items-center justify-between gap-4">
+                    <div class="flex items-center gap-4">
+                        <h3 class="text-lg font-bold text-slate-800">{{ currentYear }}年 {{ currentMonth + 1 }}月</h3>
+                        <div class="flex gap-1">
+                            <button @click="prevMonth" class="p-1.5 hover:bg-slate-100 rounded-lg text-slate-600 transition-colors">
+                                <i data-lucide="chevron-left" class="w-5 h-5"></i>
+                            </button>
+                            <button @click="goToday" class="px-3 py-1 text-xs font-semibold hover:bg-slate-100 rounded-lg text-slate-600 border border-slate-200 transition-colors">
+                                今日
+                            </button>
+                            <button @click="nextMonth" class="p-1.5 hover:bg-slate-100 rounded-lg text-slate-600 transition-colors">
+                                <i data-lucide="chevron-right" class="w-5 h-5"></i>
+                            </button>
+                        </div>
+                    </div>
+                    <!-- カテゴリーの凡例 -->
+                    <div class="flex flex-wrap gap-2 text-xs">
+                        <span class="flex items-center gap-1.5 px-2 py-1 rounded-full bg-blue-50 text-blue-700 font-medium">
+                            <span class="w-2 h-2 rounded-full bg-blue-500"></span>仕事
+                        </span>
+                        <span class="flex items-center gap-1.5 px-2 py-1 rounded-full bg-purple-50 text-purple-700 font-medium">
+                            <span class="w-2 h-2 rounded-full bg-purple-500"></span>個人
+                        </span>
+                        <span class="flex items-center gap-1.5 px-2 py-1 rounded-full bg-rose-50 text-rose-700 font-medium">
+                            <span class="w-2 h-2 rounded-full bg-rose-500"></span>重要
+                        </span>
+                        <span class="flex items-center gap-1.5 px-2 py-1 rounded-full bg-emerald-50 text-emerald-700 font-medium">
+                            <span class="w-2 h-2 rounded-full bg-emerald-500"></span>階層タスク期日
+                        </span>
+                        <span class="flex items-center gap-1.5 px-2 py-1 rounded-full bg-sky-50 text-sky-700 font-semibold border border-sky-100">
+                            <span class="w-2 h-2 rounded-full bg-sky-400 animate-pulse"></span>Googleカレンダー
+                        </span>
+                    </div>
+                </div>
+
+                <!-- カレンダーグリッド -->
+                <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+                    <div class="grid grid-cols-7 border-b border-slate-200 bg-slate-50/50 text-center py-3 text-xs font-bold text-slate-500">
+                        <div class="text-rose-500">日</div>
+                        <div>月</div>
+                        <div>火</div>
+                        <div>水</div>
+                        <div>木</div>
+                        <div>金</div>
+                        <div class="text-blue-500">土</div>
+                    </div>
+
+                    <!-- 日付マス -->
+                    <div class="grid grid-cols-7 auto-rows-[110px] md:auto-rows-[140px] divide-x divide-y divide-slate-100">
+                        <div v-for="(day, index) in calendarDays" :key="index" 
+                            :class="['p-2 flex flex-col justify-between transition-colors relative group overflow-hidden', 
+                                     day.isCurrentMonth ? 'bg-white' : 'bg-slate-50/40 text-slate-400',
+                                     isToday(day.year, day.month, day.date) ? 'bg-indigo-50/20' : '']"
+                            @click="openEventModal(formatYMD(day.year, day.month, day.date))">
+                            
+                            <div class="flex justify-between items-center mb-1">
+                                <span :class="['text-xs font-bold px-1.5 py-0.5 rounded-full', 
+                                              isToday(day.year, day.month, day.date) ? 'bg-indigo-600 text-white shadow-sm' : 'text-slate-700',
+                                              !day.isCurrentMonth ? 'text-slate-300' : '',
+                                              day.isCurrentMonth && index % 7 === 0 ? 'text-rose-500' : '',
+                                              day.isCurrentMonth && index % 7 === 6 ? 'text-blue-500' : '']">
+                                    {{ day.date }}
+                                </span>
+                                <button class="opacity-0 group-hover:opacity-100 p-0.5 hover:bg-slate-100 rounded text-slate-400 transition-opacity">
+                                    <i data-lucide="plus-circle" class="w-4 h-4"></i>
+                                </button>
+                            </div>
+
+                            <!-- 予定バッジエリア (通常イベント ＆ 階層化タスク期限 ＆ GCal予定) -->
+                            <div class="flex-1 overflow-y-auto space-y-1 pr-1 pb-1">
+                                <div v-for="event in getEventsForDate(day.year, day.month, day.date)" :key="event.id"
+                                    @click.stop="event.isProjectTask ? currentTab = 'projects' : (event.category === 'google-calendar' ? showToast('Googleカレンダーから同期された読み取り専用の予定です。') : editEvent(event))"
+                                    :class="['text-[10px] font-bold p-1 rounded-md border truncate cursor-pointer transition-all hover:scale-95 shadow-sm', getEventCardClass(event.category, event.isProjectTask, event.colorClass)]"
+                                    :title="event.title">
+                                    <span v-if="event.time" class="mr-0.5 font-normal text-slate-500">{{ event.time }}</span>
+                                    <span>{{ event.title }}</span>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 3. 計画・プロジェクトビュー (大項目・小項目・期限付) -->
+            <div v-if="currentTab === 'projects'" class="space-y-6">
+                <div class="flex flex-col sm:flex-row sm:items-center justify-between bg-white p-4 rounded-2xl border border-slate-200 shadow-sm gap-4">
+                    <div>
+                        <h3 class="text-base font-bold text-slate-800">プロジェクト・ロードマップ（WBS構造）</h3>
+                        <p class="text-xs text-slate-500">大項目（親タスク）とその配下の小項目（サブタスク）にそれぞれ独自の期限を設定し、ロードマップを細分化して管理できます。</p>
+                    </div>
+                    <div class="flex gap-2 text-xs shrink-0">
+                        <span class="flex items-center gap-1.5 text-slate-500">
+                            <span class="inline-block w-3 h-3 bg-indigo-500 rounded-sm"></span>大項目
+                        </span>
+                        <span class="flex items-center gap-1.5 text-slate-500">
+                            <span class="inline-block w-3 h-3 bg-emerald-500 rounded-sm"></span>小項目
+                        </span>
+                    </div>
+                </div>
+
+                <div v-if="projects.length === 0" class="bg-white rounded-2xl border border-slate-200 p-12 text-center text-slate-400 shadow-sm">
+                    <i data-lucide="folders" class="w-16 h-16 mx-auto mb-4 opacity-50 text-indigo-500"></i>
+                    <h3 class="text-lg font-bold text-slate-700 mb-2">プロジェクトがありません</h3>
+                    <p class="text-sm max-w-md mx-auto mb-6 text-slate-500">新規プロジェクトを追加し、ロードマップ、大項目、小項目タスクを作成しましょう。</p>
+                    <button @click="openProjectModal()" class="inline-flex items-center gap-2 bg-emerald-600 hover:bg-emerald-700 text-white px-5 py-2.5 rounded-xl font-medium transition-colors shadow-sm">
+                        <i data-lucide="folder-plus" class="w-5 h-5"></i>
+                        プロジェクトを作成
+                    </button>
+                </div>
+
+                <!-- プロジェクトカードグリッド -->
+                <div v-else class="grid grid-cols-1 xl:grid-cols-2 gap-6">
+                    <div v-for="project in projects" :key="project.id" class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden flex flex-col h-full">
+                        
+                        <!-- プロジェクトヘッダー -->
+                        <div class="p-6 border-b border-slate-100 flex justify-between items-start gap-4">
+                            <div class="space-y-1">
+                                <div class="flex items-center gap-2 flex-wrap">
+                                    <span :class="['text-[10px] font-bold px-2 py-0.5 rounded-full', project.colorClass || 'bg-slate-100 text-slate-700']">
+                                        {{ project.category || '一般' }}
+                                    </span>
+                                    <span class="text-xs text-slate-400 font-medium">期間: {{ project.startDate }} 〜 {{ project.endDate }}</span>
+                                </div>
+                                <h3 class="text-lg font-bold text-slate-800">{{ project.title }}</h3>
+                                <p class="text-xs text-slate-500">{{ project.description }}</p>
+                                
+                                <!-- 紐づく共有フォルダ・ファイル -->
+                                <div v-if="project.fileUrl" class="pt-1">
+                                    <a :href="project.fileUrl" target="_blank" class="inline-flex items-center gap-1.5 bg-indigo-50 border border-indigo-100 hover:bg-indigo-100/80 text-indigo-700 px-3 py-1.5 rounded-lg text-xs font-bold transition-all max-w-full">
+                                        <i :data-lucide="getDriveIcon(project.fileUrl)" class="w-4 h-4"></i>
+                                        <span class="truncate">プロジェクト共有ドライブ</span>
+                                        <i data-lucide="external-link" class="w-3 h-3 text-indigo-400"></i>
+                                    </a>
+                                </div>
+                            </div>
+                            <div class="flex gap-1 shrink-0">
+                                <button @click="editProject(project)" class="p-1.5 hover:bg-slate-100 rounded-lg text-slate-400 hover:text-slate-600 transition-colors">
+                                    <i data-lucide="pencil" class="w-4 h-4"></i>
+                                </button>
+                                <button @click="deleteProject(project.id)" class="p-1.5 hover:bg-red-50 rounded-lg text-slate-400 hover:text-red-500 transition-colors">
+                                    <i data-lucide="trash-2" class="w-4 h-4"></i>
+                                </button>
+                            </div>
+                        </div>
+
+                        <!-- 進捗表示 -->
+                        <div class="px-6 py-4 bg-slate-50/50 border-b border-slate-100">
+                            <div class="flex justify-between items-center mb-1 text-xs font-bold text-slate-600">
+                                <span>プロジェクト全体の進捗率（大項目・小項目をすべて加算）</span>
+                                <span class="text-sm font-extrabold text-slate-800">{{ calculateProjectProgress(project) }}%</span>
+                            </div>
+                            <div class="w-full bg-slate-200 h-2.5 rounded-full overflow-hidden shadow-inner">
+                                <div :class="['h-full transition-all duration-500', getProjectBarColor(project.colorClass)]" :style="{ width: calculateProjectProgress(project) + '%' }"></div>
+                            </div>
+                        </div>
+
+                        <!-- タスク管理セクション -->
+                        <div class="p-6 flex-1 flex flex-col justify-between space-y-6">
+                            <div class="space-y-4">
+                                <h4 class="text-xs font-bold text-slate-400 uppercase tracking-wider">階層タスク構造</h4>
+                                
+                                <!-- 大項目（親タスク）の追加フォーム -->
+                                <form @submit.prevent="addTaskToProject(project)" class="bg-indigo-50/30 p-3 rounded-xl border border-indigo-100/80 space-y-2">
+                                    <div class="text-xs font-bold text-indigo-700 flex items-center gap-1">
+                                        <span class="w-1.5 h-1.5 bg-indigo-600 rounded-full"></span> ＋ 新規大項目 (マイルストーン) の登録
+                                    </div>
+                                    <div class="flex flex-col sm:flex-row gap-2">
+                                        <input type="text" v-model="project.tempTaskText" required placeholder="大項目（例: サーバー設計書の承認）" class="flex-1 bg-white border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500 transition-all">
+                                        <div class="flex gap-2">
+                                            <input type="date" v-model="project.tempTaskDueDate" required class="w-32 bg-white border border-slate-200 rounded-lg px-2 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500 transition-all">
+                                            <button type="submit" class="bg-indigo-600 hover:bg-indigo-700 text-white px-3 py-1.5 rounded-lg text-xs font-bold transition-colors shrink-0">
+                                                追加
+                                            </button>
+                                        </div>
+                                    </div>
+                                </form>
+
+                                <!-- 大項目・小項目のリスト表示 -->
+                                <div class="space-y-4 max-h-[380px] overflow-y-auto pr-1">
+                                    <div v-if="!project.tasks || project.tasks.length === 0" class="text-center py-6 text-slate-400 text-xs">
+                                        大項目タスクが登録されていません。上のフォームから最初の大項目を作成してください。
+                                    </div>
+                                    
+                                    <div v-else v-for="task in project.tasks" :key="task.id" class="border border-slate-100 rounded-xl bg-slate-50/50 p-3 space-y-3">
+                                        <!-- 大項目（親タスク）の表示 -->
+                                        <div class="flex items-center justify-between group">
+                                            <div class="flex items-center gap-2.5 min-w-0">
+                                                <button @click="toggleProjectTask(project, task)" class="focus:outline-none shrink-0">
+                                                    <i v-if="task.completed" data-lucide="check-square" class="w-5 h-5 text-indigo-600 fill-indigo-50"></i>
+                                                    <i v-else data-lucide="square" class="w-5 h-5 text-slate-300 hover:text-slate-400"></i>
+                                                </button>
+                                                <div class="min-w-0">
+                                                    <span :class="['text-xs font-bold text-slate-800 truncate block', task.completed ? 'line-through text-slate-400' : '']">
+                                                        {{ task.text }}
+                                                    </span>
+                                                    <!-- 大項目期限バッジ -->
+                                                    <span class="inline-flex items-center gap-1 text-[10px] text-indigo-600 bg-indigo-50 px-1.5 py-0.5 rounded-md font-semibold mt-0.5">
+                                                        <i data-lucide="clock" class="w-3 h-3"></i>
+                                                        大期限: {{ task.dueDate || '未設定' }}
+                                                    </span>
+                                                </div>
+                                            </div>
+                                            <button @click="deleteProjectTask(project, task.id)" class="opacity-0 group-hover:opacity-100 p-1 text-slate-400 hover:text-red-500 transition-all shrink-0">
+                                                <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+                                            </button>
+                                        </div>
+
+                                        <!-- 小項目（サブタスク）のリストエリア -->
+                                        <div class="pl-6 border-l-2 border-slate-200 space-y-2">
+                                            <div v-for="sub in task.subtasks" :key="sub.id" class="flex items-center justify-between p-1.5 bg-white border border-slate-100 rounded-lg group/sub">
+                                                <div class="flex items-center gap-2 min-w-0">
+                                                    <button @click="toggleSubtask(project, task, sub)" class="focus:outline-none shrink-0">
+                                                        <i v-if="sub.completed" data-lucide="check-circle-2" class="w-4 h-4 text-emerald-500 fill-emerald-50"></i>
+                                                        <i v-else data-lucide="circle" class="w-4 h-4 text-slate-300 hover:text-slate-400"></i>
+                                                    </button>
+                                                    <div class="min-w-0">
+                                                        <span :class="['text-xs text-slate-700 break-all block', sub.completed ? 'line-through text-slate-400' : '']">
+                                                            {{ sub.text }}
+                                                        </span>
+                                                        <!-- 小項目期限 -->
+                                                        <span class="inline-flex items-center gap-1 text-[9px] text-emerald-600 bg-emerald-50/50 px-1.5 py-0.2 rounded-md font-medium">
+                                                            小期限: {{ sub.dueDate || '未設定' }}
+                                                        </span>
+                                                    </div>
+                                                </div>
+                                                <button @click="deleteSubtask(project, task, sub.id)" class="opacity-0 group-hover/sub:opacity-100 p-1 text-slate-400 hover:text-red-500 transition-all shrink-0">
+                                                    <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+                                                </button>
+                                            </div>
+
+                                            <!-- 小項目（サブタスク）の追加簡易フォーム -->
+                                            <form @submit.prevent="addSubtaskToTask(project, task)" class="flex gap-2 pt-1">
+                                                <input type="text" v-model="task.tempSubtaskText" required placeholder="小項目タスクを追加" class="flex-1 bg-white border border-slate-200 rounded-lg px-2 py-1 text-[11px] focus:outline-none focus:ring-1 focus:ring-emerald-500 transition-all">
+                                                <input type="date" v-model="task.tempSubtaskDueDate" required class="w-28 bg-white border border-slate-200 rounded-lg px-2 py-1 text-[11px] focus:outline-none focus:ring-1 focus:ring-emerald-500 transition-all">
+                                                <button type="submit" class="bg-emerald-600 hover:bg-emerald-700 text-white px-2.5 py-1 rounded-lg text-[10px] font-bold transition-colors shrink-0">
+                                                    追加
+                                                </button>
+                                            </form>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 4. かんばんメモ ＆ 共有リンク一覧ビュー（かんばんタスク形式に全面アップグレード） -->
+            <div v-if="currentTab === 'notes'" class="space-y-6">
+                <!-- メモ＆ドライブの上部説明ボード -->
+                <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-4">
+                    <div class="space-y-1">
+                        <h3 class="text-base font-bold text-slate-800">かんばんメモ資料保管庫</h3>
+                        <p class="text-xs text-slate-500">メモをカンバン形式（Todo・Doing・Done）で整理整頓。Googleドライブ等のブックマーク集と並行して効率的に管理できます。</p>
+                    </div>
+                    <!-- 新規追加アクション -->
+                    <div class="flex items-center gap-2.5 shrink-0">
+                        <button @click="openDriveLinkModal" class="flex items-center gap-1.5 bg-blue-600 hover:bg-blue-700 text-white px-3.5 py-2 rounded-xl text-xs font-bold transition-all shadow-md shadow-blue-500/10">
+                            <i data-lucide="link" class="w-4 h-4"></i>
+                            共有リンクを追加
+                        </button>
+                        <button @click="addNewScrapNote" class="flex items-center gap-1.5 bg-indigo-600 hover:bg-indigo-700 text-white px-3.5 py-2 rounded-xl text-xs font-bold transition-all shadow-md">
+                            <i data-lucide="plus" class="w-4 h-4"></i>
+                            新しいメモ付箋を追加
+                        </button>
+                    </div>
+                </div>
+
+                <div class="grid grid-cols-1 xl:grid-cols-4 gap-6">
+                    
+                    <!-- かんばんメモボードエリア (Todo / Doing / Done の3カラム構成) -->
+                    <div class="xl:col-span-3 space-y-4">
+                        <div class="flex items-center justify-between">
+                            <h4 class="text-xs font-bold text-slate-400 uppercase tracking-wider flex items-center gap-1.5">
+                                <i data-lucide="trello" class="w-4 h-4 text-indigo-500"></i>
+                                アイデア ＆ タスクかんばんボード
+                            </h4>
+                            <span class="text-xs text-slate-400 font-semibold">合計 {{ scrapNotes.length }} 件</span>
+                        </div>
+
+                        <!-- かんばんレーングリッド -->
+                        <div class="grid grid-cols-1 md:grid-cols-3 gap-4 items-start">
+                            
+                            <!-- 1. 未着手 / アイデア (Todo) レーン -->
+                            <div class="bg-slate-100/80 p-4 rounded-2xl border border-slate-200/60 min-h-[500px] flex flex-col space-y-3"
+                                 @dragover.prevent @drop="onNoteDrop($event, 'todo')">
+                                <div class="flex items-center justify-between pb-2 border-b border-slate-200">
+                                    <div class="flex items-center gap-2">
+                                        <span class="w-2.5 h-2.5 rounded-full bg-slate-400"></span>
+                                        <h5 class="text-xs font-extrabold text-slate-700 uppercase tracking-wider">未着手 / Todo</h5>
+                                    </div>
+                                    <span class="text-[10px] bg-slate-200 text-slate-600 font-bold px-2 py-0.5 rounded-full">{{ getNotesByStatus('todo').length }}</span>
+                                </div>
+
+                                <div class="flex-1 space-y-3 overflow-y-auto max-h-[600px] pb-6 pr-1">
+                                    <div v-if="getNotesByStatus('todo').length === 0" class="text-center py-12 text-slate-400 text-xs border-2 border-dashed border-slate-200 rounded-xl">
+                                        ここにメモをドラッグ
+                                    </div>
+                                    
+                                    <!-- メモカード -->
+                                    <div v-for="note in getNotesByStatus('todo')" :key="note.id" 
+                                         draggable="true" @dragstart="onNoteDragStart($event, note.id)"
+                                         class="bg-white p-4 rounded-xl border border-slate-200 shadow-sm hover:shadow-md transition-all cursor-grab active:cursor-grabbing flex flex-col justify-between gap-3 group relative">
+                                        <div class="space-y-2">
+                                            <div class="flex justify-between items-start gap-1">
+                                                <input type="text" v-model="note.title" @change="saveAndSync" placeholder="タイトルなし" class="font-bold text-slate-800 text-xs bg-transparent border-b border-transparent hover:border-slate-200 focus:border-indigo-500 focus:outline-none py-0.5 w-full transition-all">
+                                                <button @click="deleteScrapNote(note.id)" class="opacity-0 group-hover:opacity-100 text-slate-400 hover:text-red-500 p-1 rounded hover:bg-slate-50 transition-all shrink-0">
+                                                    <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+                                                </button>
+                                            </div>
+                                            <textarea v-model="note.content" @change="saveAndSync" placeholder="メモの中身..." rows="4" class="w-full text-[11px] text-slate-600 bg-slate-50/50 hover:bg-slate-50 focus:bg-white border border-slate-100 focus:border-indigo-500/40 rounded-lg p-2 focus:outline-none transition-all resize-none leading-relaxed"></textarea>
+                                        </div>
+                                        <div class="flex justify-between items-center text-[9px] text-slate-400 border-t border-slate-100 pt-2 shrink-0">
+                                            <span class="truncate">更新: {{ formatRelativeTime(note.updatedAt) }}</span>
+                                            <!-- ユニバーサル移動用右矢印ボタン -->
+                                            <button @click="moveNoteStatus(note.id, 'doing')" class="p-1 hover:bg-indigo-50 text-indigo-500 rounded transition-colors" title="進行中レーンに移動">
+                                                <i data-lucide="arrow-right" class="w-3.5 h-3.5"></i>
+                                            </button>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <!-- 2. 進行中 (Doing) レーン -->
+                            <div class="bg-indigo-50/40 p-4 rounded-2xl border border-indigo-100/60 min-h-[500px] flex flex-col space-y-3"
+                                 @dragover.prevent @drop="onNoteDrop($event, 'doing')">
+                                <div class="flex items-center justify-between pb-2 border-b border-indigo-100">
+                                    <div class="flex items-center gap-2">
+                                        <span class="w-2.5 h-2.5 rounded-full bg-indigo-500"></span>
+                                        <h5 class="text-xs font-extrabold text-indigo-800 uppercase tracking-wider">進行中 / Doing</h5>
+                                    </div>
+                                    <span class="text-[10px] bg-indigo-100 text-indigo-700 font-bold px-2 py-0.5 rounded-full">{{ getNotesByStatus('doing').length }}</span>
+                                </div>
+
+                                <div class="flex-1 space-y-3 overflow-y-auto max-h-[600px] pb-6 pr-1">
+                                    <div v-if="getNotesByStatus('doing').length === 0" class="text-center py-12 text-slate-400 text-xs border-2 border-dashed border-indigo-100/40 rounded-xl">
+                                        ここにメモをドラッグ
+                                    </div>
+                                    
+                                    <!-- メモカード -->
+                                    <div v-for="note in getNotesByStatus('doing')" :key="note.id" 
+                                         draggable="true" @dragstart="onNoteDragStart($event, note.id)"
+                                         class="bg-white p-4 rounded-xl border border-indigo-100/60 shadow-sm hover:shadow-md transition-all cursor-grab active:cursor-grabbing flex flex-col justify-between gap-3 group relative">
+                                        <div class="space-y-2">
+                                            <div class="flex justify-between items-start gap-1">
+                                                <input type="text" v-model="note.title" @change="saveAndSync" placeholder="タイトルなし" class="font-bold text-slate-800 text-xs bg-transparent border-b border-transparent hover:border-slate-200 focus:border-indigo-500 focus:outline-none py-0.5 w-full transition-all">
+                                                <button @click="deleteScrapNote(note.id)" class="opacity-0 group-hover:opacity-100 text-slate-400 hover:text-red-500 p-1 rounded hover:bg-slate-50 transition-all shrink-0">
+                                                    <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+                                                </button>
+                                            </div>
+                                            <textarea v-model="note.content" @change="saveAndSync" placeholder="メモの中身..." rows="4" class="w-full text-[11px] text-slate-600 bg-slate-50/50 hover:bg-slate-50 focus:bg-white border border-slate-100 focus:border-indigo-500/40 rounded-lg p-2 focus:outline-none transition-all resize-none leading-relaxed"></textarea>
+                                        </div>
+                                        <div class="flex justify-between items-center text-[9px] text-slate-400 border-t border-slate-100 pt-2 shrink-0">
+                                            <div class="flex items-center gap-1">
+                                                <button @click="moveNoteStatus(note.id, 'todo')" class="p-1 hover:bg-slate-100 text-slate-500 rounded transition-colors" title="未着手レーンに戻す">
+                                                    <i data-lucide="arrow-left" class="w-3.5 h-3.5"></i>
+                                                </button>
+                                                <span class="truncate">更新: {{ formatRelativeTime(note.updatedAt) }}</span>
+                                            </div>
+                                            <button @click="moveNoteStatus(note.id, 'done')" class="p-1 hover:bg-emerald-50 text-emerald-500 rounded transition-colors" title="完了レーンに移動">
+                                                <i data-lucide="arrow-right" class="w-3.5 h-3.5"></i>
+                                            </button>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <!-- 3. 完了 (Done) レーン -->
+                            <div class="bg-emerald-50/30 p-4 rounded-2xl border border-emerald-100/60 min-h-[500px] flex flex-col space-y-3"
+                                 @dragover.prevent @drop="onNoteDrop($event, 'done')">
+                                <div class="flex items-center justify-between pb-2 border-b border-emerald-100">
+                                    <div class="flex items-center gap-2">
+                                        <span class="w-2.5 h-2.5 rounded-full bg-emerald-500"></span>
+                                        <h5 class="text-xs font-extrabold text-emerald-800 uppercase tracking-wider">完了 / Done</h5>
+                                    </div>
+                                    <span class="text-[10px] bg-emerald-100 text-emerald-700 font-bold px-2 py-0.5 rounded-full">{{ getNotesByStatus('done').length }}</span>
+                                </div>
+
+                                <div class="flex-1 space-y-3 overflow-y-auto max-h-[600px] pb-6 pr-1">
+                                    <div v-if="getNotesByStatus('done').length === 0" class="text-center py-12 text-slate-400 text-xs border-2 border-dashed border-emerald-100/40 rounded-xl">
+                                        ここにメモをドラッグ
+                                    </div>
+                                    
+                                    <!-- メモカード -->
+                                    <div v-for="note in getNotesByStatus('done')" :key="note.id" 
+                                         draggable="true" @dragstart="onNoteDragStart($event, note.id)"
+                                         class="bg-white/90 p-4 rounded-xl border border-emerald-100/80 shadow-sm hover:shadow-md transition-all cursor-grab active:cursor-grabbing flex flex-col justify-between gap-3 group relative">
+                                        <div class="space-y-2">
+                                            <div class="flex justify-between items-start gap-1">
+                                                <input type="text" v-model="note.title" @change="saveAndSync" placeholder="タイトルなし" class="font-bold text-slate-400 line-through text-xs bg-transparent border-b border-transparent hover:border-slate-200 focus:border-indigo-500 focus:outline-none py-0.5 w-full transition-all">
+                                                <button @click="deleteScrapNote(note.id)" class="opacity-0 group-hover:opacity-100 text-slate-400 hover:text-red-500 p-1 rounded hover:bg-slate-50 transition-all shrink-0">
+                                                    <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+                                                </button>
+                                            </div>
+                                            <textarea v-model="note.content" @change="saveAndSync" placeholder="メモの中身..." rows="4" class="w-full text-[11px] text-slate-400 line-through bg-slate-50/20 hover:bg-slate-50/40 focus:bg-white border border-slate-100 focus:border-indigo-500/40 rounded-lg p-2 focus:outline-none transition-all resize-none leading-relaxed"></textarea>
+                                        </div>
+                                        <div class="flex justify-between items-center text-[9px] text-slate-400 border-t border-slate-100 pt-2 shrink-0">
+                                            <div class="flex items-center gap-1">
+                                                <button @click="moveNoteStatus(note.id, 'doing')" class="p-1 hover:bg-slate-100 text-slate-500 rounded transition-colors" title="進行中レーンに戻す">
+                                                    <i data-lucide="arrow-left" class="w-3.5 h-3.5"></i>
+                                                </button>
+                                                <span class="truncate">更新: {{ formatRelativeTime(note.updatedAt) }}</span>
+                                            </div>
+                                            <span class="text-emerald-600 bg-emerald-50 px-1.5 py-0.5 rounded font-bold uppercase tracking-wider">COMPLETED</span>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+
+                        </div>
+                    </div>
+
+                    <!-- 右 1カラム: ドライブ共有リンク集 -->
+                    <div class="space-y-4">
+                        <div class="flex items-center justify-between">
+                            <h4 class="text-xs font-bold text-slate-400 uppercase tracking-wider flex items-center gap-1.5">
+                                <i data-lucide="folder-git-2" class="w-4 h-4 text-blue-500"></i>
+                                クラウドドライブ共有リンク
+                            </h4>
+                            <button @click="openDriveLinkModal" class="text-xs text-blue-600 hover:underline font-bold">＋ 追加</button>
+                        </div>
+
+                        <!-- ドライブリンクボード -->
+                        <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm flex flex-col h-full min-h-[400px]">
+                            <!-- リンクがない場合 -->
+                            <div v-if="driveLinks.length === 0" class="text-center py-12 text-slate-400 text-xs my-auto">
+                                <i data-lucide="file-symlink" class="w-12 h-12 mx-auto mb-3 opacity-30 text-blue-600"></i>
+                                <p class="font-bold">登録された共有リンクはありません</p>
+                                <p class="text-[11px] text-slate-500 mt-1">GoogleドライブやOneDrive等のファイルを登録すると、いつでもここから直接開けます。</p>
+                            </div>
+
+                            <!-- リンク一覧 -->
+                            <div v-else class="space-y-3 overflow-y-auto max-h-[500px] pr-1">
+                                <div v-for="link in driveLinks" :key="link.id" class="p-3.5 bg-slate-50 hover:bg-slate-100/70 border border-slate-100 rounded-xl transition-all flex justify-between items-start group">
+                                    <div class="flex gap-3 min-w-0 flex-1">
+                                        <!-- 自動判別されたアイコン -->
+                                        <div :class="['p-2 rounded-lg text-white shrink-0 shadow-sm', getDriveBgClass(link.url)]">
+                                            <i :data-lucide="getDriveIcon(link.url)" class="w-4 h-4"></i>
+                                        </div>
+                                        <div class="min-w-0 space-y-0.5">
+                                            <h5 class="text-xs font-bold text-slate-800 truncate" :title="link.name">{{ link.name }}</h5>
+                                            <p v-if="link.description" class="text-[10px] text-slate-400 line-clamp-1 leading-normal">{{ link.description }}</p>
+                                            
+                                            <!-- 直リンクボタン -->
+                                            <a :href="link.url" target="_blank" class="inline-flex items-center gap-1 text-[10px] text-blue-600 hover:text-blue-800 font-bold transition-all pt-1">
+                                                <span>ファイルを開く</span>
+                                                <i data-lucide="external-link" class="w-2.5 h-2.5"></i>
+                                            </a>
+                                        </div>
+                                    </div>
+                                    <button @click="deleteDriveLink(link.id)" class="opacity-0 group-hover:opacity-100 p-1 text-slate-400 hover:text-red-500 transition-all rounded hover:bg-slate-200/50 shrink-0">
+                                        <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                </div>
+            </div>
+
+        </div>
+    </main>
+
+    <!-- 4. スケジュール(予定)の作成・編集用モーダル (関連ファイルリンク付き) -->
+    <div v-if="isEventModalOpen" class="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4 z-50">
+        <div class="bg-white rounded-2xl w-full max-w-md overflow-hidden shadow-2xl border border-slate-100 animate-in fade-in zoom-in duration-200">
+            <div class="bg-indigo-600 text-white px-6 py-4 flex items-center justify-between">
+                <h3 class="font-bold flex items-center gap-2">
+                    <i data-lucide="calendar-plus" class="w-5 h-5"></i>
+                    {{ isEditingEvent ? '予定の編集' : '新しい予定の登録' }}
+                </h3>
+                <button @click="closeEventModal" class="p-1 hover:bg-indigo-700 rounded transition-colors text-white/80 hover:text-white">
+                    <i data-lucide="x" class="w-5 h-5"></i>
+                </button>
+            </div>
+            
+            <form @submit.prevent="saveEvent" class="p-6 space-y-4">
+                <div>
+                    <label class="block text-xs font-bold text-slate-500 mb-1">タイトル <span class="text-rose-500">*</span></label>
+                    <input type="text" v-model="eventForm.title" required placeholder="会議、食事、タスクなど" class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-sm focus:ring-2 focus:ring-indigo-500 focus:outline-none transition-all">
+                </div>
+                
+                <div class="grid grid-cols-2 gap-4">
+                    <div>
+                        <label class="block text-xs font-bold text-slate-500 mb-1">日付 <span class="text-rose-500">*</span></label>
+                        <input type="date" v-model="eventForm.date" required class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-sm focus:ring-2 focus:ring-indigo-500 focus:outline-none transition-all">
+                    </div>
+                    <div>
+                        <label class="block text-xs font-bold text-slate-500 mb-1">開始時間</label>
+                        <input type="time" v-model="eventForm.time" class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-sm focus:ring-2 focus:ring-indigo-500 focus:outline-none transition-all">
+                    </div>
+                </div>
+
+                <div>
+                    <label class="block text-xs font-bold text-slate-500 mb-1">カテゴリー</label>
+                    <div class="grid grid-cols-4 gap-2">
+                        <label :class="['flex items-center justify-center py-2 rounded-xl border text-xs font-bold cursor-pointer transition-all', 
+                                         eventForm.category === 'work' ? 'border-blue-500 bg-blue-50 text-blue-700' : 'border-slate-200 bg-slate-50 text-slate-600']">
+                            <input type="radio" v-model="eventForm.category" value="work" class="hidden">
+                            仕事
+                        </label>
+                        <label :class="['flex items-center justify-center py-2 rounded-xl border text-xs font-bold cursor-pointer transition-all', 
+                                         eventForm.category === 'personal' ? 'border-purple-500 bg-purple-50 text-purple-700' : 'border-slate-200 bg-slate-50 text-slate-600']">
+                            <input type="radio" v-model="eventForm.category" value="personal" class="hidden">
+                            個人
+                        </label>
+                        <label :class="['flex items-center justify-center py-2 rounded-xl border text-xs font-bold cursor-pointer transition-all', 
+                                         eventForm.category === 'important' ? 'border-rose-500 bg-rose-50 text-rose-700' : 'border-slate-200 bg-slate-50 text-slate-600']">
+                            <input type="radio" v-model="eventForm.category" value="important" class="hidden">
+                            重要
+                        </label>
+                        <label :class="['flex items-center justify-center py-2 rounded-xl border text-xs font-bold cursor-pointer transition-all', 
+                                         eventForm.category === 'other' ? 'border-slate-500 bg-slate-200/50 text-slate-700' : 'border-slate-200 bg-slate-50 text-slate-600']">
+                            <input type="radio" v-model="eventForm.category" value="other" class="hidden">
+                            その他
+                        </label>
+                    </div>
+                </div>
+
+                <!-- ファイルリンクの貼り付け入力 -->
+                <div>
+                    <label class="block text-xs font-bold text-slate-500 mb-1 flex items-center gap-1">
+                        <i data-lucide="link" class="w-3.5 h-3.5 text-blue-500"></i>
+                        関連共有ファイル・フォルダのURL（Googleドライブ、各種共有フォルダなど）
+                    </label>
+                    <input type="url" v-model="eventForm.fileUrl" placeholder="https://drive.google.com/..." class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs focus:ring-2 focus:ring-indigo-500 focus:outline-none transition-all">
+                </div>
+
+                <div>
+                    <label class="block text-xs font-bold text-slate-500 mb-1">詳細・メモ</label>
+                    <textarea v-model="eventForm.description" rows="3" placeholder="場所、持ち物、詳細情報など" class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-sm focus:ring-2 focus:ring-indigo-500 focus:outline-none transition-all resize-none"></textarea>
+                </div>
+
+                <div class="flex gap-3 justify-end pt-2 border-t border-slate-100">
+                    <button type="button" @click="closeEventModal" class="px-4 py-2 text-slate-500 hover:bg-slate-100 rounded-xl text-sm font-medium transition-colors">キャンセル</button>
+                    <button type="submit" class="bg-indigo-600 hover:bg-indigo-700 text-white px-5 py-2 rounded-xl text-sm font-medium transition-colors shadow-md shadow-indigo-600/10">保存する</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- 5. プロジェクトの作成・編集用モーダル (関連フォルダリンク付き) -->
+    <div v-if="isProjectModalOpen" class="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4 z-50">
+        <div class="bg-white rounded-2xl w-full max-w-md overflow-hidden shadow-2xl border border-slate-100 animate-in fade-in zoom-in duration-200">
+            <div class="bg-emerald-600 text-white px-6 py-4 flex items-center justify-between">
+                <h3 class="font-bold flex items-center gap-2">
+                    <i data-lucide="folder-plus" class="w-5 h-5"></i>
+                    {{ isEditingProject ? 'プロジェクトの編集' : '新規プロジェクトの作成' }}
+                </h3>
+                <button @click="closeProjectModal" class="p-1 hover:bg-emerald-700 rounded transition-colors text-white/80 hover:text-white">
+                    <i data-lucide="x" class="w-5 h-5"></i>
+                </button>
+            </div>
+            
+            <form @submit.prevent="saveProject" class="p-6 space-y-4">
+                <div>
+                    <label class="block text-xs font-bold text-slate-500 mb-1">プロジェクト名 <span class="text-rose-500">*</span></label>
+                    <input type="text" v-model="projectForm.title" required placeholder="ホームページのリニューアル、資格勉強など" class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-sm focus:ring-2 focus:ring-emerald-500 focus:outline-none transition-all">
+                </div>
+
+                <div>
+                    <label class="block text-xs font-bold text-slate-500 mb-1">カテゴリー分類</label>
+                    <input type="text" v-model="projectForm.category" placeholder="仕事、学習、ライフハック等" class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-sm focus:ring-2 focus:ring-emerald-500 focus:outline-none transition-all">
+                </div>
+                
+                <div class="grid grid-cols-2 gap-4">
+                    <div>
+                        <label class="block text-xs font-bold text-slate-500 mb-1">開始日 <span class="text-rose-500">*</span></label>
+                        <input type="date" v-model="projectForm.startDate" required class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-sm focus:ring-2 focus:ring-emerald-500 focus:outline-none transition-all">
+                    </div>
+                    <div>
+                        <label class="block text-xs font-bold text-slate-500 mb-1">終了目標日 <span class="text-rose-500">*</span></label>
+                        <input type="date" v-model="projectForm.endDate" required class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-sm focus:ring-2 focus:ring-emerald-500 focus:outline-none transition-all">
+                    </div>
+                </div>
+
+                <!-- プロジェクト関連共有フォルダ -->
+                <div>
+                    <label class="block text-xs font-bold text-slate-500 mb-1 flex items-center gap-1">
+                        <i data-lucide="folder-symlink" class="w-3.5 h-3.5 text-blue-500"></i>
+                        プロジェクト共有フォルダのURL（Googleドライブ、仕様書フォルダなど）
+                    </label>
+                    <input type="url" v-model="projectForm.fileUrl" placeholder="https://drive.google.com/..." class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs focus:ring-2 focus:ring-emerald-500 focus:outline-none transition-all">
+                </div>
+
+                <div>
+                    <label class="block text-xs font-bold text-slate-500 mb-1">テーマカラー（ビジュアルテーマ）</label>
+                    <div class="grid grid-cols-5 gap-2">
+                        <label :class="['flex items-center justify-center py-2 rounded-xl border text-xs font-bold cursor-pointer transition-all', 
+                                         projectForm.colorClass === 'indigo' ? 'border-indigo-500 bg-indigo-50 text-indigo-700' : 'border-slate-200 bg-slate-50 text-slate-600']">
+                            <input type="radio" v-model="projectForm.colorClass" value="indigo" class="hidden">
+                            インディゴ
+                        </label>
+                        <label :class="['flex items-center justify-center py-2 rounded-xl border text-xs font-bold cursor-pointer transition-all', 
+                                         projectForm.colorClass === 'emerald' ? 'border-emerald-500 bg-emerald-50 text-emerald-700' : 'border-slate-200 bg-slate-50 text-slate-600']">
+                            <input type="radio" v-model="projectForm.colorClass" value="emerald" class="hidden">
+                            エメラルド
+                        </label>
+                        <label :class="['flex items-center justify-center py-2 rounded-xl border text-xs font-bold cursor-pointer transition-all', 
+                                         projectForm.colorClass === 'amber' ? 'border-amber-500 bg-amber-50 text-amber-700' : 'border-slate-200 bg-slate-50 text-slate-600']">
+                            <input type="radio" v-model="projectForm.colorClass" value="amber" class="hidden">
+                            アンバー
+                        </label>
+                        <label :class="['flex items-center justify-center py-2 rounded-xl border text-xs font-bold cursor-pointer transition-all', 
+                                         projectForm.colorClass === 'rose' ? 'border-rose-500 bg-rose-50 text-rose-700' : 'border-slate-200 bg-slate-50 text-slate-600']">
+                            <input type="radio" v-model="projectForm.colorClass" value="rose" class="hidden">
+                            ローズ
+                        </label>
+                        <label :class="['flex items-center justify-center py-2 rounded-xl border text-xs font-bold cursor-pointer transition-all', 
+                                         projectForm.colorClass === 'sky' ? 'border-sky-500 bg-sky-50 text-sky-700' : 'border-slate-200 bg-slate-50 text-slate-600']">
+                            <input type="radio" v-model="projectForm.colorClass" value="sky" class="hidden">
+                            スカイ
+                        </label>
+                    </div>
+                </div>
+
+                <div>
+                    <label class="block text-xs font-bold text-slate-500 mb-1">概要・ゴール目標</label>
+                    <textarea v-model="projectForm.description" rows="3" placeholder="このプロジェクトをやり遂げることで得られる成果、目指すマイルストーンなど" class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-sm focus:ring-2 focus:ring-emerald-500 focus:outline-none transition-all resize-none"></textarea>
+                </div>
+
+                <div class="flex gap-3 justify-end pt-2 border-t border-slate-100">
+                    <button type="button" @click="closeProjectModal" class="px-4 py-2 text-slate-500 hover:bg-slate-100 rounded-xl text-sm font-medium transition-colors">キャンセル</button>
+                    <button type="submit" class="bg-emerald-600 hover:bg-emerald-700 text-white px-5 py-2 rounded-xl text-sm font-medium transition-colors shadow-md shadow-emerald-600/10">作成する</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- 6. 外部連携・データ管理モーダル (iCal書き出し ＆ JSONバックアップ) -->
+    <div v-if="isSyncModalOpen" class="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4 z-50">
+        <div class="bg-white rounded-2xl w-full max-w-lg overflow-hidden shadow-2xl border border-slate-100 animate-in fade-in zoom-in duration-200">
+            <!-- モーダルヘッダー -->
+            <div class="bg-slate-900 text-white px-6 py-4 flex items-center justify-between">
+                <h3 class="font-bold flex items-center gap-2">
+                    <i data-lucide="cloud-lightning" class="w-5 h-5 text-indigo-400"></i>
+                    データバックアップと書き出し
+                </h3>
+                <button @click="isSyncModalOpen = false" class="p-1 hover:bg-slate-800 rounded transition-colors text-white/80 hover:text-white">
+                    <i data-lucide="x" class="w-5 h-5"></i>
+                </button>
+            </div>
+
+            <div class="p-6 space-y-6">
+                <!-- セクション1: Googleカレンダー・カレンダーアプリとの同期 -->
+                <div class="space-y-3">
+                    <h4 class="text-xs font-extrabold text-slate-400 uppercase tracking-wider flex items-center gap-1.5">
+                        <i data-lucide="calendar" class="w-4 h-4 text-blue-500"></i>
+                        Googleカレンダー・カレンダーアプリ連携
+                    </h4>
+                    <p class="text-xs text-slate-600 leading-relaxed">
+                        アプリ内の全スケジュール（通常イベント）を、世界標準規格のカレンダーファイル（.ics / iCalendar形式）として出力します。Googleカレンダーの「インポート」から読み込ませることで、一発で予定を移行・同期可能です。
+                    </p>
+                    <button @click="exportToICS" class="flex items-center gap-2 bg-blue-600 hover:bg-blue-700 text-white px-4 py-2.5 rounded-xl text-xs font-bold transition-all w-full justify-center shadow-md shadow-blue-500/10">
+                        <i data-lucide="download" class="w-4 h-4"></i>
+                        iCalendar (.ics) 形式で一括エクスポート
+                    </button>
+                </div>
+
+                <hr class="border-slate-100">
+
+                <!-- セクション2: バックアップファイル -->
+                <div class="space-y-3">
+                    <h4 class="text-xs font-extrabold text-slate-400 uppercase tracking-wider flex items-center gap-1.5">
+                        <i data-lucide="shield-check" class="w-4 h-4 text-emerald-500"></i>
+                        登録データの保全（バックアップ ＆ 復元）
+                    </h4>
+                    <p class="text-xs text-slate-600 leading-relaxed">
+                        ブラウザのキャッシュが削除されても、PCやスマートフォンにバックアップファイルとして保存しておけば安心です。現在のカレンダー・計画タスク・ToDoを丸ごとバックアップ、およびいつでもその状態へ復元できます。
+                    </p>
+                    
+                    <div class="grid grid-cols-2 gap-3">
+                        <!-- エクスポート -->
+                        <button @click="exportBackupJSON" class="flex items-center gap-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 px-3 py-2.5 rounded-xl text-xs font-bold transition-colors border border-slate-200 justify-center">
+                            <i data-lucide="file-down" class="w-4 h-4"></i>
+                            バックアップを保存 (JSON)
+                        </button>
+                        
+                        <!-- インポート -->
+                        <button @click="triggerFileInput" class="flex items-center gap-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 px-3 py-2.5 rounded-xl text-xs font-bold transition-colors border border-emerald-200 justify-center">
+                            <i data-lucide="file-up" class="w-4 h-4"></i>
+                            バックアップから復元
+                        </button>
+                    </div>
+
+                    <!-- 非表示のインプット -->
+                    <input type="file" id="backupFileSelector" ref="backupFileInput" accept=".json" @change="importBackupJSON" class="hidden">
+                </div>
+            </div>
+            
+            <div class="bg-slate-50 px-6 py-4 flex justify-end">
+                <button @click="isSyncModalOpen = false" class="bg-slate-900 hover:bg-slate-800 text-white px-4 py-2 rounded-xl text-xs font-bold transition-colors">閉じる</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- 7. 端末同期・共同共有用モーダル (リアルタイム同期) -->
+    <div v-if="isShareModalOpen" class="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4 z-50">
+        <div class="bg-white rounded-2xl w-full max-w-lg overflow-hidden shadow-2xl border border-slate-100 animate-in fade-in zoom-in duration-200">
+            <!-- モーダルヘッダー -->
+            <div class="bg-emerald-600 text-white px-6 py-4 flex items-center justify-between">
+                <h3 class="font-bold flex items-center gap-2">
+                    <i data-lucide="smartphone-nfc" class="w-5 h-5"></i>
+                    端末間のリアルタイム同期・共有
+                </h3>
+                <button @click="isShareModalOpen = false" class="p-1 hover:bg-emerald-700 rounded transition-colors text-white/80 hover:text-white">
+                    <i data-lucide="x" class="w-5 h-5"></i>
+                </button>
+            </div>
+
+            <div class="p-6 space-y-6">
+                <!-- 説明文 -->
+                <p class="text-xs text-slate-600 leading-relaxed">
+                    アカウント作成不要のシンプル設計！この端末のデータを共有コードを使ってクラウド（保存サーバー）にアップロードし、他のPCやスマホに同じ共有コードを入れるだけで、どこからでもリアルタイムにカレンダーやプロジェクトの編集・同期が可能になります。
+                </p>
+
+                <!-- ルーム未接続の場合 -->
+                <div v-if="!currentRoomId" class="space-y-4">
+                    <!-- アプローチ1: 新しい共有ルームを立ち上げる -->
+                    <div class="bg-indigo-50/50 p-4 rounded-xl border border-indigo-100 flex flex-col sm:flex-row items-center justify-between gap-4">
+                        <div class="space-y-1">
+                            <h4 class="text-xs font-bold text-slate-800">1. この端末のデータを基に新しく共有コードを発行</h4>
+                            <p class="text-[11px] text-slate-500">初めて共有機能を使う場合や、今の予定データを他の端末に送りたい場合はこちら。</p>
+                        </div>
+                        <!-- 認証完了までボタンを無効・待機表示にする堅牢なUX -->
+                        <button @click="createNewShareRoom" :disabled="!firebaseUser && db" class="bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-400 text-white px-4 py-2 rounded-xl text-xs font-bold transition-all shrink-0 shadow-md shadow-indigo-600/10">
+                            <span v-if="!firebaseUser && db">認証を待機中...</span>
+                            <span v-else>コードを新規発行する</span>
+                        </button>
+                    </div>
+
+                    <div class="flex items-center justify-center">
+                        <span class="text-xs text-slate-400 font-bold bg-white px-3 relative z-10">または</span>
+                        <hr class="w-full border-slate-100 absolute">
+                    </div>
+
+                    <!-- アプローチ2: 既存の共有コードに参加する -->
+                    <div class="bg-emerald-50/30 p-4 rounded-xl border border-emerald-100 space-y-3">
+                        <div class="space-y-1">
+                            <h4 class="text-xs font-bold text-slate-800">2. 既存の共有コードを入力して同期（参加）する</h4>
+                            <p class="text-[11px] text-slate-500">すでに他の端末で発行されたコードがあり、同じデータに接続したい場合はこちら。</p>
+                        </div>
+                        <form @submit.prevent="joinExistingShareRoom" class="flex gap-2">
+                            <input type="text" v-model="inputRoomId" required placeholder="例: CH-5290" class="flex-1 bg-white border border-slate-200 rounded-lg px-3 py-2 text-xs font-bold uppercase tracking-wider text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500">
+                            <button type="submit" :disabled="isRoomLoading || (!firebaseUser && db)" class="bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-400 text-white px-4 py-2 rounded-lg text-xs font-bold transition-colors shrink-0 disabled:opacity-50">
+                                <span v-if="isRoomLoading">接続中...</span>
+                                <span v-else-if="!firebaseUser && db">待機中...</span>
+                                <span v-else>接続・同期する</span>
+                            </button>
+                        </form>
+                    </div>
+                </div>
+
+                <!-- すでに同期中の場合 -->
+                <div v-else class="space-y-4">
+                    <div class="bg-emerald-50 p-4 rounded-2xl border border-emerald-200 flex flex-col sm:flex-row items-center justify-between gap-4">
+                        <div class="space-y-1">
+                            <span class="text-[10px] bg-emerald-600 text-white px-2 py-0.5 rounded-full font-extrabold tracking-wider">同期接続中</span>
+                            <h4 class="text-xs font-extrabold text-slate-800 mt-1">他の端末で以下のコードを入力してください</h4>
+                            <p class="text-[11px] text-slate-500 leading-relaxed">このコードを入力したすべての端末で、予定の追加・変更が即座に同期されます。</p>
+                        </div>
+                        
+                        <!-- 共有コード表示・コピー -->
+                        <div class="flex items-center gap-2 bg-white px-4 py-3 rounded-xl border border-emerald-200/60 shadow-sm shrink-0">
+                            <span class="font-mono text-base font-extrabold tracking-widest text-emerald-700">{{ currentRoomId }}</span>
+                            <button @click="copyShareCode" class="p-1.5 hover:bg-slate-100 rounded text-slate-500 hover:text-emerald-600 transition-colors" title="コードをコピー">
+                                <i data-lucide="copy" class="w-4 h-4"></i>
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- 接続解除 -->
+                    <div class="p-4 bg-slate-50 rounded-xl border border-slate-200 flex items-center justify-between gap-4">
+                        <div class="space-y-1">
+                            <h4 class="text-xs font-bold text-slate-800">同期を切断してローカルモードに戻す</h4>
+                            <p class="text-[11px] text-slate-500">同期を解除しても、現在登録されている予定データはそのまま手元に残ります。</p>
+                        </div>
+                        <button @click="disconnectShareRoom" class="bg-red-50 hover:bg-red-100 text-red-600 px-4 py-2 rounded-lg text-xs font-bold border border-red-200 transition-colors shrink-0">
+                            接続解除
+                        </button>
+                    </div>
+                </div>
+            </div>
+            
+            <div class="bg-slate-50 px-6 py-4 flex justify-end">
+                <button @click="isShareModalOpen = false" class="bg-slate-900 hover:bg-slate-800 text-white px-4 py-2 rounded-xl text-xs font-bold transition-colors">閉じる</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- 8. クラウドドキュメント・共有ファイルリンク追加用モーダル -->
+    <div v-if="isDriveLinkModalOpen" class="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4 z-50">
+        <div class="bg-white rounded-2xl w-full max-w-md overflow-hidden shadow-2xl border border-slate-100 animate-in fade-in zoom-in duration-200">
+            <div class="bg-blue-600 text-white px-6 py-4 flex items-center justify-between">
+                <h3 class="font-bold flex items-center gap-2">
+                    <i data-lucide="link" class="w-5 h-5"></i>
+                    共有ドライブリンクの登録
+                </h3>
+                <button @click="closeDriveLinkModal" class="p-1 hover:bg-blue-700 rounded transition-colors text-white/80 hover:text-white">
+                    <i data-lucide="x" class="w-5 h-5"></i>
+                </button>
+            </div>
+            
+            <form @submit.prevent="saveDriveLink" class="p-6 space-y-4">
+                <div>
+                    <label class="block text-xs font-bold text-slate-500 mb-1">ファイル / フォルダ表示名 <span class="text-rose-500">*</span></label>
+                    <input type="text" v-model="driveLinkForm.name" required placeholder="例: 2026年プロモーション計画書" class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-sm focus:ring-2 focus:ring-blue-500 focus:outline-none transition-all">
+                </div>
+
+                <div>
+                    <label class="block text-xs font-bold text-slate-500 mb-1">共有リンク (URL) <span class="text-rose-500">*</span></label>
+                    <input type="url" v-model="driveLinkForm.url" required placeholder="https://drive.google.com/..." class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-sm focus:ring-2 focus:ring-blue-500 focus:outline-none transition-all">
+                    <p class="text-[10px] text-slate-400 mt-1">Google Drive、OneDrive、Dropbox、SharePoint、GitHubなどの共有URLをそのまま貼り付けられます。</p>
+                </div>
+
+                <div>
+                    <label class="block text-xs font-bold text-slate-500 mb-1">説明・メモ（省略可）</label>
+                    <textarea v-model="driveLinkForm.description" rows="2" placeholder="ファイルの用途、閲覧・編集権限についてなどの備考" class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-sm focus:ring-2 focus:ring-blue-500 focus:outline-none transition-all resize-none"></textarea>
+                </div>
+
+                <div class="flex gap-3 justify-end pt-2 border-t border-slate-100">
+                    <button type="button" @click="closeDriveLinkModal" class="px-4 py-2 text-slate-500 hover:bg-slate-100 rounded-xl text-sm font-medium transition-colors">キャンセル</button>
+                    <button type="submit" class="bg-blue-600 hover:bg-blue-700 text-white px-5 py-2 rounded-xl text-sm font-medium transition-colors shadow-md">登録する</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- 9. GoogleカレンダーAPI連携設定用モーダル -->
+    <div v-if="isGoogleConfigModalOpen" class="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4 z-50">
+        <div class="bg-white rounded-2xl w-full max-w-md overflow-hidden shadow-2xl border border-slate-100 animate-in fade-in zoom-in duration-200">
+            <div class="bg-sky-600 text-white px-6 py-4 flex items-center justify-between">
+                <h3 class="font-bold flex items-center gap-2">
+                    <i data-lucide="settings" class="w-5 h-5"></i>
+                    GoogleカレンダーAPI連携設定
+                </h3>
+                <button @click="isGoogleConfigModalOpen = false" class="p-1 hover:bg-sky-700 rounded transition-colors text-white/80 hover:text-white">
+                    <i data-lucide="x" class="w-5 h-5"></i>
+                </button>
+            </div>
+            
+            <form @submit.prevent="saveGoogleConfig" class="p-6 space-y-4">
+                <p class="text-[11px] text-slate-500 leading-relaxed">
+                    Google Cloud Consoleで取得した認証情報（OAuthクライアントIDとAPIキー）を入力してください。設定データはお使いのブラウザにのみ安全に記憶されます。
+                </p>
+                <div>
+                    <label class="block text-xs font-bold text-slate-500 mb-1">OAuth 2.0 クライアント ID <span class="text-rose-500">*</span></label>
+                    <input type="text" v-model="googleConfig.clientId" required placeholder="xxxx.apps.googleusercontent.com" class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs focus:ring-2 focus:ring-sky-500 focus:outline-none transition-all">
+                </div>
+
+                <div>
+                    <label class="block text-xs font-bold text-slate-500 mb-1">API キー <span class="text-rose-500">*</span></label>
+                    <input type="text" v-model="googleConfig.apiKey" required placeholder="AIzaSy..." class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs focus:ring-2 focus:ring-sky-500 focus:outline-none transition-all">
+                </div>
+
+                <div>
+                    <label class="block text-xs font-bold text-slate-500 mb-1">対象のカレンダー ID</label>
+                    <input type="text" v-model="googleConfig.calendarId" placeholder="primary (デフォルト)" class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs focus:ring-2 focus:ring-sky-500 focus:outline-none transition-all">
+                    <p class="text-[10px] text-slate-400 mt-1">メインカレンダーを表示する場合は「primary」のままで構いません。共有カレンダーを表示する場合はメールアドレス形式のIDを入力します。</p>
+                </div>
+
+                <div class="flex gap-3 justify-end pt-2 border-t border-slate-100">
+                    <button type="button" @click="isGoogleConfigModalOpen = false" class="px-4 py-2 text-slate-500 hover:bg-slate-100 rounded-xl text-sm font-medium transition-colors">キャンセル</button>
+                    <button type="submit" class="bg-sky-600 hover:bg-sky-700 text-white px-5 py-2 rounded-xl text-sm font-medium transition-colors shadow-md shadow-sky-600/10">設定を保存</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+</div>
+
+<!-- Firebase SDK と リアルタイム同期ロジック (Type: Module) -->
+<script type="module">
+    // Firebaseモジュールのインポート
+    import { initializeApp } from 'https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js';
+    import { getAuth, signInWithCustomToken, signInAnonymously, onAuthStateChanged } from 'https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js';
+    import { getFirestore, doc, setDoc, getDoc, onSnapshot } from 'https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js';
+
+    // グローバルに読み込まれたVueのデストラクト
+    const { createApp, ref, computed, onMounted, nextTick, watch } = Vue;
+
+    // ローカル保存用キー
+    const STORAGE_KEY_EVENTS = 'chronos_planner_events_v3';
+    const STORAGE_KEY_PROJECTS = 'chronos_planner_projects_v3';
+    const STORAGE_KEY_QUICKTASKS = 'chronos_planner_quicktasks_v3';
+    const STORAGE_KEY_SCRAPNOTES = 'chronos_planner_scrapnotes_v3';
+    const STORAGE_KEY_DRIVELINKS = 'chronos_planner_drivelinks_v3';
+    const STORAGE_KEY_GCAL_CONFIG = 'chronos_gcal_config';
+
+    // 古いキー
+    const OLD_STORAGE_KEY_EVENTS = 'chronos_planner_events_v2';
+    const OLD_STORAGE_KEY_PROJECTS = 'chronos_planner_projects_v2';
+    const OLD_STORAGE_KEY_QUICKTASKS = 'chronos_planner_quicktasks_v2';
+
+    // 【デバッグ修正】グローバルインジェクション変数を安全に取得するユーティリティ
+    const getGlobalVar = (name) => {
+        if (typeof window !== 'undefined' && window[name] !== undefined) {
+            return window[name];
+        }
+        return null;
+    };
+
+    const appId = getGlobalVar('__app_id') || 'chronos-planner-v3';
+    
+    let firebaseConfig = null;
+    const configRaw = getGlobalVar('__firebase_config');
+    if (configRaw) {
+        try {
+            firebaseConfig = typeof configRaw === 'string' ? JSON.parse(configRaw) : configRaw;
+        } catch(e) {
+            console.error("Firebase config parse error:", e);
+        }
+    }
+
+    // Firebase 初期化
+    let db = null;
+    let auth = null;
+    if (firebaseConfig) {
+        try {
+            const app = initializeApp(firebaseConfig);
+            auth = getAuth(app);
+            db = getFirestore(app);
+        } catch (e) {
+            console.error("Firebase Initialization failed", e);
+        }
+    }
+
+    createApp({
+        setup() {
+            const currentTab = ref('dashboard');
+            const isSyncModalOpen = ref(false);
+            const isShareModalOpen = ref(false);
+            const isDriveLinkModalOpen = ref(false);
+            const isGoogleConfigModalOpen = ref(false);
+            const backupFileInput = ref(null);
+
+            // クラウド同期状態
+            const currentRoomId = ref('');
+            const inputRoomId = ref('');
+            const isRoomLoading = ref(false);
+            const firebaseUser = ref(null); // 認証ログイン中のリアクティブユーザー
+            let unsubscribeRoomListener = null;
+            let isRemoteUpdateInProgress = false; // 無限ループ防止フラグ
+
+            // Googleカレンダー同期用のステート
+            const isGoogleSyncing = ref(false);
+            const gcalEvents = ref([]); // 取り込んだGCalの予定を保持
+            const googleConfig = ref({
+                clientId: '',
+                apiKey: '',
+                calendarId: 'primary'
+            });
+
+            // トースト通知のステート
+            const toast = ref({ show: false, message: '' });
+
+            const showToast = (message) => {
+                toast.value.message = message;
+                toast.value.show = true;
+                setTimeout(() => { toast.value.show = false; }, 4000);
+            };
+
+            // 今日の日付を取得
+            const getTodayDateString = () => {
+                const todayObj = new Date();
+                const y = todayObj.getFullYear();
+                const m = String(todayObj.getMonth() + 1).padStart(2, '0');
+                const d = String(todayObj.getDate()).padStart(2, '0');
+                return `${y}-${m}-${d}`;
+            };
+
+            const defaultEvents = [
+                { id: '1', title: 'サーバーデータ移行キックオフ', date: getTodayDateString(), time: '10:00', category: 'work', fileUrl: 'https://drive.google.com/drive/folders/sample', description: '新サーバーへの移行ロードマップ確認。添付のGoogleドライブ内資料を参照してください。' },
+                { id: '2', title: '週次経営定例会議', date: getTodayDateString(), time: '14:00', category: 'work', fileUrl: '', description: '定例報告と新プロジェクト承認プロセスの現状。' },
+                { id: '3', title: '歯医者定期クリーニング', date: getTodayDateString(), time: '18:30', category: 'personal', fileUrl: '', description: '定期クリーニングと歯科検診。' },
+            ];
+
+            const defaultProjects = [
+                {
+                    id: 'p1',
+                    title: '新コーポレートポータルサイト構築',
+                    description: 'ユーザーコミュニティ機能を含む企業の公式Webサイトリニューアル計画',
+                    category: '仕事',
+                    startDate: getTodayDateString(),
+                    endDate: '2026-07-31',
+                    colorClass: 'indigo',
+                    fileUrl: 'https://drive.google.com/drive/folders/sample-portal',
+                    tempTaskText: '',
+                    tempTaskDueDate: getTodayDateString(),
+                    tasks: [
+                        { 
+                            id: 't1_1', 
+                            text: '基本要件定義書の作成・合意', 
+                            completed: true, 
+                            dueDate: getTodayDateString(),
+                            tempSubtaskText: '',
+                            tempSubtaskDueDate: getTodayDateString(),
+                            subtasks: [
+                                { id: 's1_1_1', text: 'ステークホルダーへのヒアリング', completed: true, dueDate: getTodayDateString() },
+                                { id: 's1_1_2', text: '要件定義書ドキュメント承認', completed: true, dueDate: getTodayDateString() }
+                            ]
+                        },
+                        { 
+                            id: 't1_2', 
+                            text: 'UI/UXデザインモック作成', 
+                            completed: false, 
+                            dueDate: '2026-06-30',
+                            tempSubtaskText: '',
+                            tempSubtaskDueDate: getTodayDateString(),
+                            subtasks: [
+                                { id: 's1_2_1', text: 'Figmaワイヤーフレーム作成', completed: true, dueDate: getTodayDateString() },
+                                { id: 's1_2_2', text: 'プロトタイプフィードバック反映', completed: false, dueDate: '2026-06-25' }
+                            ]
+                        }
+                    ]
+                }
+            ];
+
+            const defaultQuickTasks = [
+                { id: 'q1', text: '経費精算システムの申請（今月分）', completed: false },
+                { id: 'q2', text: '技術資料（AWS移行レポート）の読み込み', completed: false },
+                { id: 'q3', text: '来期予算案の下書き提出', completed: true }
+            ];
+
+            // 新規メモのサンプルデータ
+            const defaultScrapNotes = [
+                { id: 'n1', title: '💡 移行検討アイデア', content: '移行作業はユーザーアクセスが最も低くなる「日曜AM2時〜AM5時」の3時間枠が最適。\nバックアッププランの体制表を作ってドライブの「インフラ移行フォルダ」にアップロードしておくこと。', updatedAt: new Date().toISOString(), status: 'todo' },
+                { id: 'n2', title: '✍️ 本日の経営定例議事録メモ', content: '・2026年度第2四半期予算は概ね承認。\n・新コーポレートサイトのセキュリティ要件をもう一度精査すること。', updatedAt: new Date(Date.now() - 3600000).toISOString(), status: 'doing' },
+                { id: 'n3', title: '🎨 Figmaの仕様決定', content: 'デザインシステムカラーの「インディゴ」と「エメラルド」の選定完了。デザインガイドラインを作成する。', updatedAt: new Date(Date.now() - 7200000).toISOString(), status: 'done' }
+            ];
+
+            // 新規ドライブ共有リンクのサンプルデータ
+            const defaultDriveLinks = [
+                { id: 'dl1', name: '企業インフラ移行共有フォルダ (GDrive)', url: 'https://drive.google.com/drive/folders/example-infra', description: '移行チームで使用する各種要件定義書・パラメータシート・テスト計画書の格納先。' },
+                { id: 'dl2', name: 'コーポレートサイトFigmaデザインボード', url: 'https://www.figma.com/file/example-figma', description: 'リニューアルサイトのデザインカンプおよびUI遷移図マテリアル。' },
+                { id: 'dl3', name: 'プロジェクト週次報告用OneNote (OneDrive)', url: 'https://onedrive.live.com/edit.aspx?example', description: '毎週末に各リーダーが報告を書き入れるための進捗状況共有ノート。' }
+            ];
+
+            // 状態初期化
+            const events = ref([]);
+            const projects = ref([]);
+            const quickTasks = ref([]);
+            const scrapNotes = ref([]);
+            const driveLinks = ref([]);
+
+            const today = new Date();
+            const currentYear = ref(today.getFullYear());
+            const currentMonth = ref(today.getMonth());
+
+            // フォーム・モーダル
+            const isEventModalOpen = ref(false);
+            const isEditingEvent = ref(false);
+            const eventForm = ref({ id: '', title: '', date: '', time: '', category: 'work', fileUrl: '', description: '' });
+
+            const isProjectModalOpen = ref(false);
+            const isEditingProject = ref(false);
+            const projectForm = ref({ id: '', title: '', category: '', startDate: '', endDate: '', colorClass: 'indigo', fileUrl: '', description: '' });
+
+            // ドライブリンク登録用フォーム
+            const driveLinkForm = ref({ name: '', url: '', description: '' });
+
+            const newQuickTaskText = ref('');
+
+            // Lucideアイコンの初期化メソッド
+            const initLucide = () => {
+                nextTick(() => {
+                    if (window.lucide) {
+                        window.lucide.createIcons();
+                    }
+                });
+            };
+
+            // データ保存・一括クラウド即時同期ヘルパー (競合防止)
+            const saveAndSync = async () => {
+                // ローカルストレージに即時上書き保存
+                localStorage.setItem(STORAGE_KEY_EVENTS, JSON.stringify(events.value));
+                localStorage.setItem(STORAGE_KEY_PROJECTS, JSON.stringify(projects.value));
+                localStorage.setItem(STORAGE_KEY_QUICKTASKS, JSON.stringify(quickTasks.value));
+                localStorage.setItem(STORAGE_KEY_SCRAPNOTES, JSON.stringify(scrapNotes.value));
+                localStorage.setItem(STORAGE_KEY_DRIVELINKS, JSON.stringify(driveLinks.value));
+                
+                // クラウドへ即時強制送信
+                if (currentRoomId.value && !isRemoteUpdateInProgress) {
+                    await uploadToCloud();
+                }
+            };
+
+            // データ読み込みメソッド (救済マイグレーション対応)
+            const loadSavedData = () => {
+                let storedEvents = localStorage.getItem(STORAGE_KEY_EVENTS);
+                let storedProjects = localStorage.getItem(STORAGE_KEY_PROJECTS);
+                let storedQuickTasks = localStorage.getItem(STORAGE_KEY_QUICKTASKS);
+                let storedScrapNotes = localStorage.getItem(STORAGE_KEY_SCRAPNOTES);
+                let storedDriveLinks = localStorage.getItem(STORAGE_KEY_DRIVELINKS);
+                let storedGCalConfig = localStorage.getItem(STORAGE_KEY_GCAL_CONFIG);
+
+                // 旧キー (v2) からの自動移行・救済
+                if (!storedEvents && localStorage.getItem(OLD_STORAGE_KEY_EVENTS)) {
+                    storedEvents = localStorage.getItem(OLD_STORAGE_KEY_EVENTS);
+                    localStorage.setItem(STORAGE_KEY_EVENTS, storedEvents);
+                }
+                if (!storedProjects && localStorage.getItem(OLD_STORAGE_KEY_PROJECTS)) {
+                    storedProjects = localStorage.getItem(OLD_STORAGE_KEY_PROJECTS);
+                    localStorage.setItem(STORAGE_KEY_PROJECTS, storedProjects);
+                }
+                if (!storedQuickTasks && localStorage.getItem(OLD_STORAGE_KEY_QUICKTASKS)) {
+                    storedQuickTasks = localStorage.getItem(OLD_STORAGE_KEY_QUICKTASKS);
+                    localStorage.setItem(STORAGE_KEY_QUICKTASKS, storedQuickTasks);
+                }
+
+                events.value = storedEvents ? JSON.parse(storedEvents) : [...defaultEvents];
+                projects.value = storedProjects ? JSON.parse(storedProjects) : JSON.parse(JSON.stringify(defaultProjects));
+                quickTasks.value = storedQuickTasks ? JSON.parse(storedQuickTasks) : [...defaultQuickTasks];
+                scrapNotes.value = storedScrapNotes ? JSON.parse(storedScrapNotes) : [...defaultScrapNotes];
+                driveLinks.value = storedDriveLinks ? JSON.parse(storedDriveLinks) : [...defaultDriveLinks];
+                
+                if (storedGCalConfig) {
+                    googleConfig.value = JSON.parse(storedGCalConfig);
+                }
+
+                // 移行後に新しいオブジェクトプロパティが不足している場合の補完
+                events.value.forEach(e => {
+                    if (e.fileUrl === undefined) e.fileUrl = '';
+                });
+                projects.value.forEach(p => {
+                    if (p.fileUrl === undefined) p.fileUrl = '';
+                });
+                scrapNotes.value.forEach(n => {
+                    if (n.status === undefined) n.status = 'todo'; 
+                });
+
+                ensureTempFields();
+            };
+
+            const ensureTempFields = () => {
+                projects.value.forEach(p => {
+                    if (p.tempTaskText === undefined) p.tempTaskText = '';
+                    if (p.tempTaskDueDate === undefined) p.tempTaskDueDate = getTodayYMD();
+                    if (p.tasks) {
+                        p.tasks.forEach(t => {
+                            if (t.tempSubtaskText === undefined) t.tempSubtaskText = '';
+                            if (t.tempSubtaskDueDate === undefined) t.tempSubtaskDueDate = getTodayYMD();
+                        });
+                    }
+                });
+            };
+
+            // 手動リセット・デフォルト復元機能
+            const resetToDefaultData = async () => {
+                events.value = JSON.parse(JSON.stringify(defaultEvents));
+                projects.value = JSON.parse(JSON.stringify(defaultProjects));
+                quickTasks.value = JSON.parse(JSON.stringify(defaultQuickTasks));
+                scrapNotes.value = JSON.parse(JSON.stringify(defaultScrapNotes));
+                driveLinks.value = JSON.parse(JSON.stringify(defaultDriveLinks));
+                ensureTempFields();
+                await saveAndSync();
+                showToast("サンプルデータを完全に復元しました！");
+                initLucide();
+            };
+
+            // --- 【デバッグ修正】認証初期化 (RULE 3 遵守 ＆ 匿名ログインへの堅牢な自動フォールバック) ---
+            const initAuth = async () => {
+                if (!auth) return;
+                
+                // 1. カスタムトークンが渡されている場合は優先的にログインを試みる
+                const customToken = getGlobalVar('__initial_auth_token');
+                if (customToken) {
+                    try {
+                        await signInWithCustomToken(auth, customToken);
+                        console.log("Firebase Authenticated with Custom Token successfully.");
+                        return; // 成功した場合はここで終了
+                    } catch (e) {
+                        console.warn("Custom token authentication failed, falling back to anonymous login:", e);
+                    }
+                }
+                
+                // 2. カスタムトークンがない、またはトークンの有効期限が切れている場合は、即座に匿名ログインでフォールバック
+                try {
+                    await signInAnonymously(auth);
+                    console.log("Firebase Authenticated anonymously successfully.");
+                } catch (e) {
+                    console.error("Anonymous authentication failed:", e);
+                    showToast("同期サーバーの認証プロセスに失敗したため、ローカル保存で動作します: " + e.message);
+                }
+            };
+
+            // 監視による簡易保存
+            watch(events, (newVal) => { localStorage.setItem(STORAGE_KEY_EVENTS, JSON.stringify(newVal)); }, { deep: true });
+            watch(projects, (newVal) => { localStorage.setItem(STORAGE_KEY_PROJECTS, JSON.stringify(newVal)); }, { deep: true });
+            watch(quickTasks, (newVal) => { localStorage.setItem(STORAGE_KEY_QUICKTASKS, JSON.stringify(newVal)); }, { deep: true });
+            watch(scrapNotes, (newVal) => { localStorage.setItem(STORAGE_KEY_SCRAPNOTES, JSON.stringify(newVal)); }, { deep: true });
+            watch(driveLinks, (newVal) => { localStorage.setItem(STORAGE_KEY_DRIVELINKS, JSON.stringify(newVal)); }, { deep: true });
+
+            watch(currentTab, () => { initLucide(); });
+
+            onMounted(async () => {
+                loadSavedData();
+                initLucide();
+                goToday();
+
+                // 認証の完了を待機
+                await initAuth();
+                
+                if (auth) {
+                    onAuthStateChanged(auth, (user) => {
+                        firebaseUser.value = user;
+                        if (user) {
+                            const savedRoomId = localStorage.getItem('chronos_active_room_id');
+                            if (savedRoomId) {
+                                connectToRoom(savedRoomId, true);
+                            }
+                        }
+                    });
+                }
+            });
+
+            // --- GoogleカレンダーAPI同期設定の保存 ---
+            const saveGoogleConfig = () => {
+                localStorage.setItem(STORAGE_KEY_GCAL_CONFIG, JSON.stringify(googleConfig.value));
+                isGoogleConfigModalOpen.value = false;
+                showToast("Googleカレンダー連携情報をローカルに保存しました！");
+            };
+
+            // --- Googleカレンダー同期・フェッチ処理 ---
+            const syncGoogleCalendar = async () => {
+                if (!googleConfig.value.clientId || !googleConfig.value.apiKey) {
+                    isGoogleConfigModalOpen.value = true;
+                    showToast("APIキーとクライアントIDを設定してください。");
+                    return;
+                }
+
+                isGoogleSyncing.value = true;
+                showToast("Googleアカウントへの認証処理を開始します...");
+
+                try {
+                    const tokenClient = google.accounts.oauth2.initTokenClient({
+                        client_id: googleConfig.value.clientId,
+                        scope: 'https://www.googleapis.com/auth/calendar.readonly',
+                        callback: async (tokenResponse) => {
+                            if (tokenResponse.error !== undefined) {
+                                isGoogleSyncing.value = false;
+                                showToast("認証エラーが発生しました。");
+                                return;
+                            }
+                            await fetchGoogleCalendarEvents(tokenResponse.access_token);
+                        },
+                    });
+                    tokenClient.requestAccessToken({ prompt: 'consent' });
+                } catch (e) {
+                    isGoogleSyncing.value = false;
+                    showToast("Google認証プロセスの初期化に失敗しました。");
+                }
+            };
+
+            const fetchGoogleCalendarEvents = async (accessToken) => {
+                const calendarId = googleConfig.value.calendarId || 'primary';
+                const year = currentYear.value;
+                const month = currentMonth.value;
+                const timeMin = new Date(year, month - 1, 1).toISOString();
+                const timeMax = new Date(year, month + 2, 0).toISOString();
+
+                const url = `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(calendarId)}/events` +
+                            `?calendarId=${encodeURIComponent(calendarId)}` +
+                            `&timeMin=${encodeURIComponent(timeMin)}` +
+                            `&timeMax=${encodeURIComponent(timeMax)}` +
+                            `&singleEvents=true` +
+                            `&maxResults=250` +
+                            `&key=${encodeURIComponent(googleConfig.value.apiKey)}`;
+
+                try {
+                    const response = await fetch(url, {
+                        headers: {
+                            'Authorization': `Bearer ${accessToken}`,
+                            'Accept': 'application/json'
+                        }
+                    });
+
+                    if (!response.ok) {
+                        throw new Error(`HTTP error! status: ${response.status}`);
+                    }
+
+                    const data = await response.json();
+                    
+                    gcalEvents.value = (data.items || []).map(item => {
+                        let date = '';
+                        let time = '';
+                        
+                        if (item.start.dateTime) {
+                            const d = new Date(item.start.dateTime);
+                            const y = d.getFullYear();
+                            const m = String(d.getMonth() + 1).padStart(2, '0');
+                            const day = String(d.getDate()).padStart(2, '0');
+                            date = `${y}-${m}-${day}`;
+                            time = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+                        } else if (item.start.date) {
+                            date = item.start.date;
+                        }
+
+                        return {
+                            id: `gcal_${item.id}`,
+                            title: item.summary || '予定なし',
+                            date: date,
+                            time: time,
+                            category: 'google-calendar',
+                            description: item.description || ''
+                        };
+                    });
+
+                    showToast(`Googleカレンダーから ${gcalEvents.value.length} 件の予定を同期しました！`);
+                    initLucide();
+                } catch (err) {
+                    showToast("Googleカレンダーのイベント取得に失敗しました。");
+                } finally {
+                    isGoogleSyncing.value = false;
+                }
+            };
+
+
+            // --- かんばんスクラップメモのレーン絞り込みヘルパー ---
+            const getNotesByStatus = (status) => {
+                return scrapNotes.value.filter(note => note.status === status);
+            };
+
+            const onNoteDragStart = (event, noteId) => {
+                event.dataTransfer.setData('text/plain', noteId);
+                event.currentTarget.classList.add('dragging');
+            };
+
+            const onNoteDrop = async (event, targetStatus) => {
+                const noteId = event.dataTransfer.getData('text/plain');
+                const note = scrapNotes.value.find(n => n.id === noteId);
+                if (note && note.status !== targetStatus) {
+                    note.status = targetStatus;
+                    note.updatedAt = new Date().toISOString();
+                    await saveAndSync(); 
+                    showToast(`メモを「${targetStatus === 'todo' ? '未着手' : (targetStatus === 'doing' ? '進行中' : '完了')}」レーンに移動しました。`);
+                }
+                
+                document.querySelectorAll('.dragging').forEach(el => {
+                    el.classList.remove('dragging');
+                });
+                initLucide();
+            };
+
+            const moveNoteStatus = async (noteId, nextStatus) => {
+                const note = scrapNotes.value.find(n => n.id === noteId);
+                if (note) {
+                    note.status = nextStatus;
+                    note.updatedAt = new Date().toISOString();
+                    await saveAndSync();
+                    showToast(`メモを移動しました。`);
+                    initLucide();
+                }
+            };
+
+
+            // --- URLからドライブサービスを自動判定してアイコンとカラーを設定 ---
+            const getDriveIcon = (url) => {
+                if (!url) return 'link';
+                const lower = url.toLowerCase();
+                if (lower.includes('drive.google.com')) return 'hard-drive'; 
+                if (lower.includes('onedrive') || lower.includes('sharepoint')) return 'cloud'; 
+                if (lower.includes('dropbox')) return 'archive'; 
+                if (lower.includes('github.com')) return 'github'; 
+                if (lower.includes('figma.com')) return 'layout'; 
+                return 'globe'; 
+            };
+
+            const getDriveBgClass = (url) => {
+                if (!url) return 'bg-slate-500';
+                const lower = url.toLowerCase();
+                if (lower.includes('drive.google.com')) return 'bg-emerald-600'; 
+                if (lower.includes('onedrive') || lower.includes('sharepoint')) return 'bg-blue-600'; 
+                if (lower.includes('dropbox')) return 'bg-sky-500'; 
+                if (lower.includes('github.com')) return 'bg-slate-800'; 
+                if (lower.includes('figma.com')) return 'bg-orange-500'; 
+                return 'bg-indigo-600'; 
+            };
+
+            const formatRelativeTime = (isoString) => {
+                if (!isoString) return '不明';
+                const d = new Date(isoString);
+                const diff = Date.now() - d.getTime();
+                const mins = Math.floor(diff / 60000);
+                if (mins < 1) return 'たった今';
+                if (mins < 60) return `${mins}分前`;
+                const hours = Math.floor(mins / 60);
+                if (hours < 24) return `${hours}時間前`;
+                return d.toLocaleDateString('ja-JP', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+            };
+
+            // --- クラウドリアルタイム同期ロジック (RULE 1, 2, 3 遵守) ---
+            const uploadToCloud = async () => {
+                if (!db || !firebaseUser.value || !currentRoomId.value) return;
+                try {
+                    const roomDocRef = doc(db, 'artifacts', appId, 'public', 'data', 'rooms', currentRoomId.value);
+                    await setDoc(roomDocRef, {
+                        events: events.value,
+                        projects: projects.value,
+                        quickTasks: quickTasks.value,
+                        scrapNotes: scrapNotes.value,
+                        driveLinks: driveLinks.value,
+                        updatedAt: new Date().toISOString(),
+                        updatedBy: firebaseUser.value.uid
+                    });
+                } catch (e) {
+                    console.error("Cloud upload error:", e);
+                }
+            };
+
+            const connectToRoom = (roomId, isAutoBoot = false) => {
+                if (!db) {
+                    showToast("同期用Firebaseサーバーが設定されていないか、オフライン実行中です。バックアップJSONエクスポート機能をご活用ください。");
+                    return;
+                }
+                if (!firebaseUser.value) {
+                    showToast("同期サーバーの認証プロセスを待機しています。数秒後に再試行してください。");
+                    return;
+                }
+                isRoomLoading.value = true;
+                
+                if (unsubscribeRoomListener) {
+                    unsubscribeRoomListener();
+                }
+
+                currentRoomId.value = roomId.toUpperCase().trim();
+                const roomDocRef = doc(db, 'artifacts', appId, 'public', 'data', 'rooms', currentRoomId.value);
+
+                // RULE 2: No Complex Queries
+                unsubscribeRoomListener = onSnapshot(roomDocRef, (docSnap) => {
+                    isRoomLoading.value = false;
+                    
+                    if (docSnap.exists()) {
+                        if (docSnap.metadata.hasPendingWrites) return; 
+
+                        const cloudData = docSnap.data();
+                        if (cloudData.updatedBy === firebaseUser.value.uid) return;
+
+                        isRemoteUpdateInProgress = true;
+                        
+                        if (cloudData.events) events.value = cloudData.events;
+                        if (cloudData.projects) projects.value = cloudData.projects;
+                        if (cloudData.quickTasks) quickTasks.value = cloudData.quickTasks;
+                        if (cloudData.scrapNotes) scrapNotes.value = cloudData.scrapNotes;
+                        if (cloudData.driveLinks) driveLinks.value = cloudData.driveLinks;
+                        
+                        ensureTempFields();
+                        
+                        nextTick(() => {
+                            isRemoteUpdateInProgress = false;
+                            initLucide();
+                        });
+
+                        if (!isAutoBoot) {
+                            showToast(`クラウド同期コード「${currentRoomId.value}」の変更を適用しました。`);
+                        }
+                    } else {
+                        uploadToCloud();
+                        if (!isAutoBoot) {
+                            showToast(`新しい同期コード「${currentRoomId.value}」をサーバーに開設しました。`);
+                        }
+                    }
+                    localStorage.setItem('chronos_active_room_id', currentRoomId.value);
+                }, (error) => {
+                    isRoomLoading.value = false;
+                    showToast("同期エラー: " + error.message);
+                });
+            };
+
+            // 【デバッグ修正】衝突防止のため、ランダム英数字6文字（21億通り）を生成するように改善
+            const createNewShareRoom = () => {
+                const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
+                let randomCode = 'CH-';
+                for (let i = 0; i < 6; i++) {
+                    randomCode += chars.charAt(Math.floor(Math.random() * chars.length));
+                }
+                connectToRoom(randomCode);
+            };
+
+            const joinExistingShareRoom = () => {
+                if (!inputRoomId.value || !inputRoomId.value.trim()) return;
+                connectToRoom(inputRoomId.value.trim().toUpperCase());
+                inputRoomId.value = '';
+                isShareModalOpen.value = false;
+            };
+
+            const disconnectShareRoom = () => {
+                if (unsubscribeRoomListener) {
+                    unsubscribeRoomListener();
+                    unsubscribeRoomListener = null;
+                }
+                const oldRoom = currentRoomId.value;
+                currentRoomId.value = '';
+                localStorage.removeItem('chronos_active_room_id');
+                showToast(`ルーム「${oldRoom}」との同期連携を解除しました。データは手元に保持されます。`);
+                isShareModalOpen.value = false;
+                initLucide();
+            };
+
+            const copyShareCode = () => {
+                const tempTextArea = document.createElement('textarea');
+                tempTextArea.value = currentRoomId.value;
+                document.body.appendChild(tempTextArea);
+                tempTextArea.select();
+                try {
+                    document.execCommand('copy');
+                    showToast("共有コードをコピーしました！");
+                } catch (err) {
+                    showToast("コピーに失敗しました。");
+                }
+                document.body.removeChild(tempTextArea);
+            };
+
+            // --- Googleカレンダー個別登録URLの生成 ---
+            const getGoogleCalendarUrl = (event) => {
+                const base = 'https://calendar.google.com/calendar/render?action=TEMPLATE';
+                const title = encodeURIComponent(event.title);
+                let dateStr = event.date.replace(/-/g, '');
+                let startEnd = '';
+                
+                if (event.time) {
+                    const [hh, mm] = event.time.split(':');
+                    const start = `${dateStr}T${hh}${mm}00`;
+                    const endH = String(parseInt(hh) + 1).padStart(2, '0');
+                    const end = `${dateStr}T${endH}${mm}00`;
+                    startEnd = `${start}/${end}`;
+                } else {
+                    const d = new Date(event.date);
+                    d.setDate(d.getDate() + 1);
+                    const nextY = d.getFullYear();
+                    const nextM = String(d.getMonth() + 1).padStart(2, '0');
+                    const nextD = String(d.getDate()).padStart(2, '0');
+                    const nextDateStr = `${nextY}${nextM}${nextD}`;
+                    startEnd = `${dateStr}/${nextDateStr}`;
+                }
+                
+                const fileMemo = event.fileUrl ? `\n\n関連ファイル: ${event.fileUrl}` : '';
+                const details = encodeURIComponent((event.description || '') + fileMemo);
+                return `${base}&text=${title}&dates=${startEnd}&details=${details}`;
+            };
+
+            // --- 全予定を一括でiCalendar(.ics)ファイル出力 ---
+            const exportToICS = () => {
+                let icsContent = 'BEGIN:VCALENDAR\nVERSION:2.0\nPRODID:-//Chronos Planner//JP\nCALSCALE:GREGORIAN\nMETHOD:PUBLISH\n';
+                
+                events.value.forEach(e => {
+                    icsContent += 'BEGIN:VEVENT\n';
+                    icsContent += `UID:${e.id}@chronos.planner\n`;
+                    icsContent += `SUMMARY:${e.title}\n`;
+                    
+                    const dateStr = e.date.replace(/-/g, '');
+                    if (e.time) {
+                        const timeStr = e.time.replace(/:/g, '') + '00';
+                        icsContent += `DTSTART:${dateStr}T${timeStr}\n`;
+                        const [hh, mm] = e.time.split(':');
+                        const endH = String(parseInt(hh) + 1).padStart(2, '0');
+                        icsContent += `DTEND:${dateStr}T${endH}${mm}00\n`;
+                    } else {
+                        const d = new Date(e.date);
+                        d.setDate(d.getDate() + 1);
+                        const nextY = d.getFullYear();
+                        const nextM = String(d.getMonth() + 1).padStart(2, '0');
+                        const nextD = String(d.getDate()).padStart(2, '0');
+                        icsContent += `DTSTART;VALUE=DATE:${dateStr}\n`;
+                        icsContent += `DTEND;VALUE=DATE:${nextY}${nextM}${nextD}\n`;
+                    }
+                    
+                    const fileMemo = e.fileUrl ? `関連ファイル: ${e.fileUrl}\\n` : '';
+                    if (e.description || e.fileUrl) {
+                        const desc = (fileMemo + (e.description || '')).replace(/\n/g, '\\n');
+                        icsContent += `DESCRIPTION:${desc}\n`;
+                    }
+                    icsContent += 'END:VEVENT\n';
+                });
+                
+                icsContent += 'END:VCALENDAR';
+                
+                const blob = new Blob([icsContent], { type: 'text/calendar;charset=utf-8;' });
+                const link = document.createElement('a');
+                link.href = URL.createObjectURL(blob);
+                link.download = `chronos_calendar_export_${getTodayYMD()}.ics`;
+                document.body.appendChild(link);
+                link.click();
+                document.body.removeChild(link);
+                
+                showToast(".icsカレンダーファイルを出力しました！");
+            };
+
+            // --- データ保護：JSONでの完全バックアップ＆復元 ---
+            const exportBackupJSON = () => {
+                const backupData = {
+                    events: events.value,
+                    projects: projects.value,
+                    quickTasks: quickTasks.value,
+                    scrapNotes: scrapNotes.value,
+                    driveLinks: driveLinks.value,
+                    exportedAt: new Date().toISOString()
+                };
+                
+                const blob = new Blob([JSON.stringify(backupData, null, 2)], { type: 'application/json' });
+                const link = document.createElement('a');
+                link.href = URL.createObjectURL(blob);
+                link.download = `chronos_planner_backup_${getTodayYMD()}.json`;
+                document.body.appendChild(link);
+                link.click();
+                document.body.removeChild(link);
+
+                showToast("データバックアップ(JSON)を保存しました。");
+            };
+
+            const triggerFileInput = () => {
+                document.getElementById('backupFileSelector').click();
+            };
+
+            const importBackupJSON = async (event) => {
+                const file = event.target.files[0];
+                if (!file) return;
+                
+                const reader = new FileReader();
+                reader.onload = async (e) => {
+                    try {
+                        const data = JSON.parse(e.target.result);
+                        if (data.events) events.value = data.events;
+                        if (data.projects) projects.value = data.projects;
+                        if (data.quickTasks) quickTasks.value = data.quickTasks;
+                        if (data.scrapNotes) scrapNotes.value = data.scrapNotes;
+                        if (data.driveLinks) driveLinks.value = data.driveLinks;
+                        
+                        ensureTempFields();
+                        await saveAndSync(); 
+                        isSyncModalOpen.value = false;
+                        showToast("🎉 バックアップからデータを完全に復元しました！");
+                        initLucide();
+                    } catch (err) {
+                        showToast("⚠️ ファイル解析エラー");
+                    }
+                };
+                reader.readAsText(file);
+                event.target.value = '';
+            };
+
+
+            // --- Scrap Notes CRUD ---
+            const addNewScrapNote = async () => {
+                const newNote = {
+                    id: 'note_' + Date.now(),
+                    title: '💡 新しいアイデアメモ',
+                    content: '',
+                    status: 'todo', // 最初はTodoにセット
+                    updatedAt: new Date().toISOString()
+                };
+                scrapNotes.value.unshift(newNote);
+                await saveAndSync();
+                showToast("未着手(Todo)に新規かんばんメモを追加しました。");
+                initLucide();
+            };
+
+            const deleteScrapNote = async (id) => {
+                scrapNotes.value = scrapNotes.value.filter(n => n.id !== id);
+                await saveAndSync();
+                showToast("メモを削除しました。");
+                initLucide();
+            };
+
+            // --- Drive Links CRUD ---
+            const openDriveLinkModal = () => {
+                driveLinkForm.value = { name: '', url: '', description: '' };
+                isDriveLinkModalOpen.value = true;
+                initLucide();
+            };
+
+            const closeDriveLinkModal = () => {
+                isDriveLinkModalOpen.value = false;
+            };
+
+            const saveDriveLink = async () => {
+                if (!driveLinkForm.value.name.trim() || !driveLinkForm.value.url.trim()) return;
+
+                driveLinks.value.unshift({
+                    id: 'dlink_' + Date.now(),
+                    name: driveLinkForm.value.name.trim(),
+                    url: driveLinkForm.value.url.trim(),
+                    description: driveLinkForm.value.description.trim()
+                });
+
+                await saveAndSync();
+                showToast("ファイル共有リンクを保管庫に登録しました！");
+                closeDriveLinkModal();
+                initLucide();
+            };
+
+            const deleteDriveLink = async (id) => {
+                driveLinks.value = driveLinks.value.filter(l => l.id !== id);
+                await saveAndSync();
+                showToast("ファイルリンクを削除しました。");
+                initLucide();
+            };
+
+
+            // --- Event CRUD ---
+            const openEventModal = (defaultDate = '') => {
+                isEditingEvent.value = false;
+                eventForm.value = {
+                    id: '',
+                    title: '',
+                    date: defaultDate || getTodayYMD(),
+                    time: '',
+                    category: 'work',
+                    fileUrl: '',
+                    description: ''
+                };
+                isEventModalOpen.value = true;
+                initLucide();
+            };
+
+            const closeEventModal = () => {
+                isEventModalOpen.value = false;
+            };
+
+            const saveEvent = async () => {
+                if (isEditingEvent.value) {
+                    const idx = events.value.findIndex(e => e.id === eventForm.value.id);
+                    if (idx !== -1) {
+                        events.value[idx] = { ...eventForm.value };
+                    }
+                    showToast("予定情報を更新しました。");
+                } else {
+                    events.value.push({
+                        ...eventForm.value,
+                        id: 'evt_' + Date.now()
+                    });
+                    showToast("予定を新規追加しました！");
+                }
+                await saveAndSync();
+                closeEventModal();
+                initLucide();
+            };
+
+            const editEvent = (event) => {
+                isEditingEvent.value = true;
+                eventForm.value = { ...event };
+                isEventModalOpen.value = true;
+                initLucide();
+            };
+
+            const deleteEvent = async (id) => {
+                events.value = events.value.filter(e => e.id !== id);
+                await saveAndSync();
+                showToast("予定を削除しました。");
+                initLucide();
+            };
+
+            // --- Quick Tasks ---
+            const addQuickTask = async () => {
+                if (!newQuickTaskText.value.trim()) return;
+                quickTasks.value.unshift({
+                    id: 'q_' + Date.now(),
+                    text: newQuickTaskText.value.trim(),
+                    completed: false
+                });
+                newQuickTaskText.value = '';
+                await saveAndSync();
+                showToast("クイックタスクを追加しました。");
+                initLucide();
+            };
+
+            const toggleQuickTask = async (id) => {
+                const task = quickTasks.value.find(t => t.id === id);
+                if (task) {
+                    task.completed = !task.completed;
+                    await saveAndSync();
+                    showToast(task.completed ? "タスクを完了にしました！" : "タスクを未完了に戻しました。");
+                }
+                initLucide();
+            };
+
+            const deleteQuickTask = async (id) => {
+                quickTasks.value = quickTasks.value.filter(t => t.id !== id);
+                await saveAndSync();
+                showToast("クイックタスクを削除しました。");
+                initLucide();
+            };
+
+            // --- Project CRUD ---
+            const openProjectModal = () => {
+                isEditingProject.value = false;
+                projectForm.value = {
+                    id: '',
+                    title: '',
+                    category: '',
+                    startDate: getTodayYMD(),
+                    endDate: getTodayYMD(),
+                    colorClass: 'indigo',
+                    fileUrl: '',
+                    description: ''
+                };
+                isProjectModalOpen.value = true;
+                initLucide();
+            };
+
+            const closeProjectModal = () => {
+                isProjectModalOpen.value = false;
+            };
+
+            const saveProject = async () => {
+                if (isEditingProject.value) {
+                    const idx = projects.value.findIndex(p => p.id === projectForm.value.id);
+                    if (idx !== -1) {
+                        projects.value[idx] = { 
+                            ...projects.value[idx], 
+                            ...projectForm.value 
+                        };
+                    }
+                    showToast("プロジェクト情報を更新しました。");
+                } else {
+                    const newProjId = 'p_' + Date.now();
+                    projects.value.push({
+                        ...projectForm.value,
+                        id: newProjId,
+                        tempTaskText: '',
+                        tempTaskDueDate: getTodayYMD(),
+                        tasks: []
+                    });
+                    showToast("新規プロジェクトを立ち上げました。");
+                }
+                await saveAndSync();
+                closeProjectModal();
+                initLucide();
+            };
+
+            const editProject = (project) => {
+                isEditingProject.value = true;
+                projectForm.value = { ...project };
+                isProjectModalOpen.value = true;
+                initLucide();
+            };
+
+            const deleteProject = async (id) => {
+                projects.value = projects.value.filter(p => p.id !== id);
+                await saveAndSync();
+                showToast("プロジェクトを削除しました。");
+                initLucide();
+            };
+
+            // --- 大項目（親タスク） ---
+            const addTaskToProject = async (project) => {
+                const text = project.tempTaskText;
+                const dueDate = project.tempTaskDueDate;
+                if (!text || !text.trim()) return;
+
+                if (!project.tasks) project.tasks = [];
+                const newTaskId = 'task_' + Date.now();
+                
+                project.tasks.push({
+                    id: newTaskId,
+                    text: text.trim(),
+                    dueDate: dueDate || getTodayYMD(),
+                    completed: false,
+                    tempSubtaskText: '',
+                    tempSubtaskDueDate: getTodayYMD(),
+                    subtasks: []
+                });
+
+                project.tempTaskText = '';
+                project.tempTaskDueDate = getTodayYMD();
+                await saveAndSync();
+                showToast("大項目を新規登録しました！カレンダーへ同期されました。");
+                initLucide();
+            };
+
+            const toggleProjectTask = async (project, task) => {
+                task.completed = !task.completed;
+                if (task.completed && task.subtasks) {
+                    task.subtasks.forEach(s => s.completed = true);
+                }
+                await saveAndSync();
+                showToast(task.completed ? "大項目とサブ項目をすべて完了しました！" : "大項目を未完了にしました。");
+                initLucide();
+            };
+
+            const deleteProjectTask = async (project, taskId) => {
+                project.tasks = project.tasks.filter(t => t.id !== taskId);
+                await saveAndSync();
+                showToast("大項目を削除しました。");
+                initLucide();
+            };
+
+            // --- 小項目（サブタスク） ---
+            const addSubtaskToTask = async (project, task) => {
+                const text = task.tempSubtaskText;
+                const dueDate = task.tempSubtaskDueDate;
+                if (!text || !text.trim()) return;
+
+                if (!task.subtasks) task.subtasks = [];
+                task.subtasks.push({
+                    id: 'sub_' + Date.now(),
+                    text: text.trim(),
+                    dueDate: dueDate || getTodayYMD(),
+                    completed: false
+                });
+
+                task.completed = false;
+
+                task.tempSubtaskText = '';
+                task.tempSubtaskDueDate = getTodayYMD();
+                await saveAndSync();
+                showToast("小項目サブタスクを追加しました。");
+                initLucide();
+            };
+
+            const toggleSubtask = async (project, task, sub) => {
+                sub.completed = !sub.completed;
+                
+                if (task.subtasks) {
+                    const allCompleted = task.subtasks.every(s => s.completed);
+                    if (allCompleted) {
+                        task.completed = true;
+                    } else {
+                        task.completed = false;
+                    }
+                }
+                await saveAndSync();
+                showToast(sub.completed ? "小項目を完了しました。" : "小項目を未完了に戻しました。");
+                initLucide();
+            };
+
+            const deleteSubtask = async (project, task, subId) => {
+                task.subtasks = task.subtasks.filter(s => s.id !== subId);
+                await saveAndSync();
+                showToast("小項目を削除しました。");
+                initLucide();
+            };
+
+            // --- Computed properties ---
+            const tabTitle = computed(() => {
+                switch(currentTab.value) {
+                    case 'dashboard': return '総合ダッシュボード';
+                    case 'calendar': return '月間カレンダー';
+                    case 'projects': return 'WBS計画 & タスク階層ボード';
+                    case 'notes': return 'かんばんメモ ＆ 共有リンク';
+                    default: return 'Chronos Planner';
+                }
+            });
+
+            const formattedToday = computed(() => {
+                const options = { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' };
+                return new Intl.DateTimeFormat('ja-JP', options).format(today);
+            });
+
+            const todayEvents = computed(() => {
+                const todayStr = getTodayYMD();
+                const normalEvts = events.value.filter(e => e.date === todayStr);
+                const gcalEvts = gcalEvents.value.filter(e => e.date === todayStr);
+                return [...normalEvts, ...gcalEvts];
+            });
+
+            const sortedTodayEvents = computed(() => {
+                return [...todayEvents.value].sort((a, b) => {
+                    if (!a.time) return -1;
+                    if (!b.time) return 1;
+                    return a.time.localeCompare(b.time);
+                });
+            });
+
+            const incompleteTasksCount = computed(() => {
+                const quickIncomplete = quickTasks.value.filter(t => !t.completed).length;
+                let projectIncomplete = 0;
+                projects.value.forEach(p => {
+                    if (p.tasks) {
+                        p.tasks.forEach(t => {
+                            if (!t.completed) projectIncomplete++;
+                            if (t.subtasks) {
+                                projectIncomplete += t.subtasks.filter(s => !s.completed).length;
+                            }
+                        });
+                    }
+                });
+                return quickIncomplete + projectIncomplete;
+            });
+
+            const activeProjectsCount = computed(() => {
+                return projects.value.filter(p => calculateProjectProgress(p) < 100).length;
+            });
+
+            const averageProgress = computed(() => {
+                if (projects.value.length === 0) return 0;
+                const sum = projects.value.reduce((acc, p) => acc + calculateProjectProgress(p), 0);
+                return Math.round(sum / projects.value.length);
+            });
+
+            const calendarDays = computed(() => {
+                const year = currentYear.value;
+                const month = currentMonth.value;
+
+                const firstDayOfMonth = new Date(year, month, 1);
+                const lastDayOfMonth = new Date(year, month + 1, 0);
+
+                const daysInMonth = lastDayOfMonth.getDate();
+                const startDayOfWeek = firstDayOfMonth.getDay();
+
+                const days = [];
+
+                const prevMonthLastDay = new Date(year, month, 0).getDate();
+                for (let i = startDayOfWeek - 1; i >= 0; i--) {
+                    const prevMonthVal = month === 0 ? 11 : month - 1;
+                    const prevYearVal = month === 0 ? year - 1 : year;
+                    days.push({
+                        year: prevYearVal,
+                        month: prevMonthVal,
+                        date: prevMonthLastDay - i,
+                        isCurrentMonth: false
+                    });
+                }
+
+                for (let i = 1; i <= daysInMonth; i++) {
+                    days.push({
+                        year: year,
+                        month: month,
+                        date: i,
+                        isCurrentMonth: true
+                    });
+                }
+
+                const remainingGrid = 42 - days.length;
+                for (let i = 1; i <= remainingGrid; i++) {
+                    const nextMonthVal = month === 11 ? 0 : month + 1;
+                    const nextYearVal = month === 11 ? year + 1 : year;
+                    days.push({
+                        year: nextYearVal,
+                        month: nextMonthVal,
+                        date: i,
+                        isCurrentMonth: false
+                    });
+                }
+
+                return days;
+            });
+
+            // --- Helpers ---
+            const getTodayYMD = () => {
+                const y = today.getFullYear();
+                const m = String(today.getMonth() + 1).padStart(2, '0');
+                const d = String(today.getDate()).padStart(2, '0');
+                return `${y}-${m}-${d}`;
+            };
+
+            const formatYMD = (year, month, date) => {
+                const m = String(month + 1).padStart(2, '0');
+                const d = String(date).padStart(2, '0');
+                return `${year}-${m}-${d}`;
+            };
+
+            const isToday = (year, month, date) => {
+                return year === today.getFullYear() && month === today.getMonth() && date === today.getDate();
+            };
+
+            const getEventsForDate = (year, month, date) => {
+                const targetDate = formatYMD(year, month, date);
+                
+                const dayEvents = events.value.filter(e => e.date === targetDate).map(e => ({
+                    ...e,
+                    isProjectTask: false
+                }));
+
+                // GCalのイベントをマージ
+                const gEvents = gcalEvents.value.filter(e => e.date === targetDate).map(e => ({
+                    ...e,
+                    isProjectTask: false,
+                    colorClass: 'sky' 
+                }));
+                dayEvents.push(...gEvents);
+
+                projects.value.forEach(p => {
+                    if (p.tasks) {
+                        p.tasks.forEach(t => {
+                            if (t.dueDate === targetDate) {
+                                dayEvents.push({
+                                    id: `p_task_${t.id}`,
+                                    title: `📌 [大] ${t.text}`,
+                                    category: 'project-task',
+                                    isProjectTask: true,
+                                    colorClass: p.colorClass,
+                                    description: `プロジェクト: ${p.title}`
+                                });
+                            }
+                            if (t.subtasks) {
+                                t.subtasks.forEach(s => {
+                                    if (s.dueDate === targetDate) {
+                                        dayEvents.push({
+                                            id: `p_sub_${s.id}`,
+                                            title: `📎 [小] ${s.text}`,
+                                            category: 'project-subtask',
+                                            isProjectTask: true,
+                                            colorClass: p.colorClass,
+                                            description: `大項目: ${t.text} / プロジェクト: ${p.title}`
+                                        });
+                                    }
+                                });
+                            }
+                        });
+                    }
+                });
+
+                return dayEvents;
+            };
+
+            const getCategoryBg = (cat) => {
+                switch(cat) {
+                    case 'work': return 'bg-blue-500';
+                    case 'personal': return 'bg-purple-500';
+                    case 'important': return 'bg-rose-500';
+                    case 'google-calendar': return 'bg-sky-400';
+                    default: return 'bg-slate-400';
+                }
+            };
+
+            const getCategoryLabel = (cat) => {
+                switch(cat) {
+                    case 'work': return '仕事';
+                    case 'personal': return '個人';
+                    case 'important': return '重要';
+                    case 'google-calendar': return 'Googleカレンダー';
+                    default: return 'その他';
+                }
+            };
+
+            const getCategoryTagClass = (cat) => {
+                switch(cat) {
+                    case 'work': return 'bg-blue-100 text-blue-700';
+                    case 'personal': return 'bg-purple-100 text-purple-700';
+                    case 'important': return 'bg-rose-100 text-rose-700';
+                    case 'google-calendar': return 'bg-sky-100 text-sky-700 border border-sky-200/50';
+                    default: return 'bg-slate-200 text-slate-700';
+                }
+            };
+
+            const getEventCardClass = (cat, isProjectTask, colorClass) => {
+                if (isProjectTask) {
+                    return 'bg-emerald-50 border-emerald-200 text-emerald-800 hover:bg-emerald-100';
+                }
+                if (cat === 'google-calendar') {
+                    return 'bg-sky-50/80 border-sky-100 text-sky-800 hover:bg-sky-100';
+                }
+                switch(cat) {
+                    case 'work': return 'bg-blue-50 border-blue-200 text-blue-800 hover:bg-blue-100';
+                    case 'personal': return 'bg-purple-50 border-purple-200 text-purple-800 hover:bg-purple-100';
+                    case 'important': return 'bg-rose-50 border-rose-200 text-rose-800 hover:bg-rose-100';
+                    default: return 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100';
+                }
+            };
+
+            const getProjectBarColor = (colorClass) => {
+                switch(colorClass) {
+                    case 'emerald': return 'bg-emerald-500';
+                    case 'amber': return 'bg-amber-500';
+                    case 'rose': return 'bg-rose-500';
+                    case 'sky': return 'bg-sky-500';
+                    default: return 'bg-indigo-500';
+                }
+            };
+
+            const calculateProjectProgress = (project) => {
+                if (!project.tasks || project.tasks.length === 0) return 0;
+                
+                let totalItems = 0;
+                let completedItems = 0;
+
+                project.tasks.forEach(t => {
+                    totalItems++;
+                    if (t.completed) completedItems++;
+
+                    if (t.subtasks && t.subtasks.length > 0) {
+                        t.subtasks.forEach(s => {
+                            totalItems++;
+                            if (s.completed) completedItems++;
+                        });
+                    }
+                });
+
+                if (totalItems === 0) return 0;
+                return Math.round((completedItems / totalItems) * 100);
+            };
+
+            // --- Navigation ---
+            const prevMonth = () => {
+                if (currentMonth.value === 0) {
+                    currentMonth.value = 11;
+                    currentYear.value--;
+                } else {
+                    currentMonth.value--;
+                }
+                initLucide();
+            };
+
+            const nextMonth = () => {
+                if (currentMonth.value === 11) {
+                    currentMonth.value = 0;
+                    currentYear.value++;
+                } else {
+                    currentMonth.value++;
+                }
+                initLucide();
+            };
+
+            const goToday = () => {
+                currentYear.value = today.getFullYear();
+                currentMonth.value = today.getMonth();
+                initLucide();
+            };
+
+            return {
+                currentTab,
+                isSyncModalOpen,
+                isShareModalOpen,
+                isDriveLinkModalOpen,
+                isGoogleConfigModalOpen,
+                backupFileInput,
+                toast,
+                events,
+                projects,
+                quickTasks,
+                scrapNotes,
+                driveLinks,
+                currentYear,
+                currentMonth,
+                tabTitle,
+                formattedToday,
+                todayEvents,
+                sortedTodayEvents,
+                incompleteTasksCount,
+                activeProjectsCount,
+                averageProgress,
+                calendarDays,
+                isEventModalOpen,
+                isEditingEvent,
+                eventForm,
+                isProjectModalOpen,
+                isEditingProject,
+                projectForm,
+                driveLinkForm,
+                newQuickTaskText,
+                
+                // Googleカレンダー
+                googleConfig,
+                isGoogleSyncing,
+                syncGoogleCalendar,
+                saveGoogleConfig,
+                gcalEvents,
+
+                // かんばんメモボード
+                getNotesByStatus,
+                onNoteDragStart,
+                onNoteDrop,
+                moveNoteStatus,
+                
+                // リアルタイム端末同期設定
+                currentRoomId,
+                inputRoomId,
+                isRoomLoading,
+                createNewShareRoom,
+                joinExistingShareRoom,
+                disconnectShareRoom,
+                copyShareCode,
+                firebaseUser,
+                db,
+
+                // メソッド
+                prevMonth,
+                nextMonth,
+                goToday,
+                openEventModal,
+                closeEventModal,
+                saveEvent,
+                editEvent,
+                deleteEvent,
+                addQuickTask,
+                toggleQuickTask,
+                deleteQuickTask,
+                openProjectModal,
+                closeProjectModal,
+                saveProject,
+                editProject,
+                deleteProject,
+                addTaskToProject,
+                toggleProjectTask,
+                deleteProjectTask,
+                addSubtaskToTask,
+                toggleSubtask,
+                deleteSubtask,
+                resetToDefaultData,
+                saveAndSync,
+                initLucide,
+                
+                // メモ ＆ 共有ファイルリンク
+                addNewScrapNote,
+                deleteScrapNote,
+                openDriveLinkModal,
+                closeDriveLinkModal,
+                saveDriveLink,
+                deleteDriveLink,
+                formatRelativeTime,
+                getDriveIcon,
+                getDriveBgClass,
+
+                // 外部連携＆エクスポート・インポート
+                getGoogleCalendarUrl,
+                exportToICS,
+                exportBackupJSON,
+                triggerFileInput,
+                importBackupJSON,
+                
+                // ヘルパー
+                getTodayYMD,
+                formatYMD,
+                isToday,
+                getEventsForDate,
+                getCategoryBg,
+                getCategoryLabel,
+                getCategoryTagClass,
+                getEventCardClass,
+                getProjectBarColor,
+                calculateProjectProgress
+            };
+        }
+    }).mount('#app');
+</script>
+</body>
+</html>
