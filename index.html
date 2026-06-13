@@ -103,7 +103,7 @@
                     <div class="text-left">
                         <p class="text-[10px] text-slate-400 font-bold leading-none">同期状態</p>
                         <p class="text-xs font-bold mt-0.5" :class="currentRoomId ? 'text-emerald-400' : 'text-amber-400'">
-                            {{ currentRoomId ? 'リアルタイム同期中' : 'ローカル保存のみ' }}
+                            {{ currentRoomId ? (db && firebaseUser ? 'リアルタイム同期中' : 'ローカルデモ同期中') : 'ローカル保存のみ' }}
                         </p>
                     </div>
                 </div>
@@ -171,7 +171,7 @@
             </button>
 
             <!-- テストデータ・リセット -->
-            <button @click="resetToDefaultData" class="w-full flex items-center justify-center gap-2 bg-slate-800 hover:bg-slate-700 text-slate-400 hover:text-white px-3 py-1.5 rounded-lg text-[11px] font-medium border border-slate-700 transition-colors">
+            <button @click="resetToDefaultData" class="w-full flex items-center justify-center gap-2 bg-slate-800 hover:bg-slate-750 text-slate-400 hover:text-white px-3 py-1.5 rounded-lg text-[11px] font-medium border border-slate-700 transition-colors">
                 <i data-lucide="rotate-ccw" class="w-3 h-3"></i>
                 サンプルデータを復元
             </button>
@@ -189,7 +189,8 @@
                 <div class="flex items-center gap-2">
                     <h2 class="text-xl font-bold text-slate-900">{{ tabTitle }}</h2>
                     <span v-if="currentRoomId" class="text-[11px] bg-emerald-50 text-emerald-700 font-bold px-2.5 py-0.5 rounded-full border border-emerald-200/50 flex items-center gap-1">
-                        <span class="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse"></span> クラウド常時同期中
+                        <span class="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse"></span> 
+                        {{ db && firebaseUser ? 'クラウド常時同期中' : 'ローカルデモ同期中' }}
                     </span>
                     <span v-else class="text-[11px] bg-slate-100 text-slate-600 font-medium px-2 py-0.5 rounded-full">ローカル保存中</span>
                 </div>
@@ -531,7 +532,7 @@
                             <!-- 予定バッジエリア (通常イベント ＆ 階層化タスク期限 ＆ GCal予定) -->
                             <div class="flex-1 overflow-y-auto space-y-1 pr-1 pb-1">
                                 <div v-for="event in getEventsForDate(day.year, day.month, day.date)" :key="event.id"
-                                    @click.stop="event.isProjectTask ? currentTab = 'projects' : (event.category === 'google-calendar' ? showToast('Googleカレンダーから同期された読み取り専用の予定です。') : editEvent(event))"
+                                    @click.stop="event.isProjectTask ? currentTab = 'projects' : (event.category === 'google-calendar' ? showToast('Googleカレンダーから同期された読み取り専用 of 予定です。') : editEvent(event))"
                                     :class="['text-[10px] font-bold p-1 rounded-md border truncate cursor-pointer transition-all hover:scale-95 shadow-sm', getEventCardClass(event.category, event.isProjectTask, event.colorClass)]"
                                     :title="event.title">
                                     <span v-if="event.time" class="mr-0.5 font-normal text-slate-500">{{ event.time }}</span>
@@ -770,7 +771,7 @@
                                                     <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
                                                 </button>
                                             </div>
-                                            <textarea v-model="note.content" @change="saveAndSync" placeholder="メモの中身..." rows="4" class="w-full text-[11px] text-slate-600 bg-slate-50/50 hover:bg-slate-50 focus:bg-white border border-slate-100 focus:border-indigo-500/40 rounded-lg p-2 focus:outline-none transition-all resize-none leading-relaxed"></textarea>
+                                            <textarea v-model="note.content" @change="saveAndSync" placeholder="メモの中身..." rows="4" class="w-full text-[11px] text-slate-600 bg-slate-50/50 hover:bg-slate-50/50 focus:bg-white border border-slate-100 focus:border-indigo-500/40 rounded-lg p-2 focus:outline-none transition-all resize-none leading-relaxed"></textarea>
                                         </div>
                                         <div class="flex justify-between items-center text-[9px] text-slate-400 border-t border-slate-100 pt-2 shrink-0">
                                             <span class="truncate">更新: {{ formatRelativeTime(note.updatedAt) }}</span>
@@ -810,7 +811,7 @@
                                                     <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
                                                 </button>
                                             </div>
-                                            <textarea v-model="note.content" @change="saveAndSync" placeholder="メモの中身..." rows="4" class="w-full text-[11px] text-slate-600 bg-slate-50/50 hover:bg-slate-50 focus:bg-white border border-slate-100 focus:border-indigo-500/40 rounded-lg p-2 focus:outline-none transition-all resize-none leading-relaxed"></textarea>
+                                            <textarea v-model="note.content" @change="saveAndSync" placeholder="メモの中身..." rows="4" class="w-full text-[11px] text-slate-600 bg-slate-50/50 hover:bg-slate-50/50 focus:bg-white border border-slate-100 focus:border-indigo-500/40 rounded-lg p-2 focus:outline-none transition-all resize-none leading-relaxed"></textarea>
                                         </div>
                                         <div class="flex justify-between items-center text-[9px] text-slate-400 border-t border-slate-100 pt-2 shrink-0">
                                             <div class="flex items-center gap-1">
@@ -854,7 +855,7 @@
                                                     <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
                                                 </button>
                                             </div>
-                                            <textarea v-model="note.content" @change="saveAndSync" placeholder="メモの中身..." rows="4" class="w-full text-[11px] text-slate-400 line-through bg-slate-50/20 hover:bg-slate-50/40 focus:bg-white border border-slate-100 focus:border-indigo-500/40 rounded-lg p-2 focus:outline-none transition-all resize-none leading-relaxed"></textarea>
+                                            <textarea v-model="note.content" @change="saveAndSync" placeholder="メモの中身..." rows="4" class="w-full text-[11px] text-slate-400 line-through bg-slate-50/20 hover:bg-slate-50/50 focus:bg-white border border-slate-100 focus:border-indigo-500/40 rounded-lg p-2 focus:outline-none transition-all resize-none leading-relaxed"></textarea>
                                         </div>
                                         <div class="flex justify-between items-center text-[9px] text-slate-400 border-t border-slate-100 pt-2 shrink-0">
                                             <div class="flex items-center gap-1">
@@ -1183,12 +1184,14 @@
                     <div class="bg-indigo-50/50 p-4 rounded-xl border border-indigo-100 flex flex-col sm:flex-row items-center justify-between gap-4">
                         <div class="space-y-1">
                             <h4 class="text-xs font-bold text-slate-800">1. この端末のデータを基に新しく共有コードを発行</h4>
-                            <p class="text-[11px] text-slate-500">初めて共有機能を使う場合や、今の予定データを他の端末に送りたい場合はこちら。</p>
+                            <p class="text-[11px] text-slate-500 flex items-center gap-1">
+                                <span v-if="db && firebaseUser" class="text-emerald-600 flex items-center gap-0.5"><i data-lucide="wifi" class="w-3.5 h-3.5"></i>リアルタイム同期対応</span>
+                                <span v-else class="text-amber-600 flex items-center gap-0.5"><i data-lucide="wifi-off" class="w-3.5 h-3.5"></i>オフラインデモ同期対応</span>
+                            </p>
                         </div>
-                        <!-- 認証完了までボタンを無効・待機表示にする堅牢なUX -->
-                        <button @click="createNewShareRoom" :disabled="!firebaseUser && db" class="bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-400 text-white px-4 py-2 rounded-xl text-xs font-bold transition-all shrink-0 shadow-md shadow-indigo-600/10">
-                            <span v-if="!firebaseUser && db">認証を待機中...</span>
-                            <span v-else>コードを新規発行する</span>
+                        <!-- 認証を待たずに発行可能にし、オフラインでも必ず動作するように改善 -->
+                        <button @click="createNewShareRoom" class="bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-2 rounded-xl text-xs font-bold transition-all shrink-0 shadow-md shadow-indigo-600/10">
+                            コードを新規発行する
                         </button>
                     </div>
 
@@ -1204,10 +1207,9 @@
                             <p class="text-[11px] text-slate-500">すでに他の端末で発行されたコードがあり、同じデータに接続したい場合はこちら。</p>
                         </div>
                         <form @submit.prevent="joinExistingShareRoom" class="flex gap-2">
-                            <input type="text" v-model="inputRoomId" required placeholder="例: CH-5290" class="flex-1 bg-white border border-slate-200 rounded-lg px-3 py-2 text-xs font-bold uppercase tracking-wider text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500">
-                            <button type="submit" :disabled="isRoomLoading || (!firebaseUser && db)" class="bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-400 text-white px-4 py-2 rounded-lg text-xs font-bold transition-colors shrink-0 disabled:opacity-50">
+                            <input type="text" v-model="inputRoomId" required placeholder="例: CH-A1B2C3" class="flex-1 bg-white border border-slate-200 rounded-lg px-3 py-2 text-xs font-bold uppercase tracking-wider text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500">
+                            <button type="submit" :disabled="isRoomLoading" class="bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2 rounded-lg text-xs font-bold transition-colors shrink-0 disabled:opacity-50">
                                 <span v-if="isRoomLoading">接続中...</span>
-                                <span v-else-if="!firebaseUser && db">待機中...</span>
                                 <span v-else>接続・同期する</span>
                             </button>
                         </form>
@@ -1342,7 +1344,7 @@
     // グローバルに読み込まれたVueのデストラクト
     const { createApp, ref, computed, onMounted, nextTick, watch } = Vue;
 
-    // ローカル保存用キー
+    // ローカル保存用キー（最新v3形式: メモ＆ファイルリンク拡張）
     const STORAGE_KEY_EVENTS = 'chronos_planner_events_v3';
     const STORAGE_KEY_PROJECTS = 'chronos_planner_projects_v3';
     const STORAGE_KEY_QUICKTASKS = 'chronos_planner_quicktasks_v3';
@@ -1355,7 +1357,7 @@
     const OLD_STORAGE_KEY_PROJECTS = 'chronos_planner_projects_v2';
     const OLD_STORAGE_KEY_QUICKTASKS = 'chronos_planner_quicktasks_v2';
 
-    // 【デバッグ修正】グローバルインジェクション変数を安全に取得するユーティリティ
+    // グローバルインジェクション変数を安全に取得するユーティリティ
     const getGlobalVar = (name) => {
         if (typeof window !== 'undefined' && window[name] !== undefined) {
             return window[name];
@@ -1485,11 +1487,11 @@
                 { id: 'q3', text: '来期予算案の下書き提出', completed: true }
             ];
 
-            // 新規メモのサンプルデータ
+            // 新規メモ（スクラップかんばん）のサンプルデータ（初期ステータスはtodo / doing / doneに分類）
             const defaultScrapNotes = [
                 { id: 'n1', title: '💡 移行検討アイデア', content: '移行作業はユーザーアクセスが最も低くなる「日曜AM2時〜AM5時」の3時間枠が最適。\nバックアッププランの体制表を作ってドライブの「インフラ移行フォルダ」にアップロードしておくこと。', updatedAt: new Date().toISOString(), status: 'todo' },
                 { id: 'n2', title: '✍️ 本日の経営定例議事録メモ', content: '・2026年度第2四半期予算は概ね承認。\n・新コーポレートサイトのセキュリティ要件をもう一度精査すること。', updatedAt: new Date(Date.now() - 3600000).toISOString(), status: 'doing' },
-                { id: 'n3', title: '🎨 Figmaの仕様決定', content: 'デザインシステムカラーの「インディゴ」と「エメラルド」の選定完了。デザインガイドラインを作成する。', updatedAt: new Date(Date.now() - 7200000).toISOString(), status: 'done' }
+                { id: 'n3', title: '🎨 Figma의 仕様決定', content: 'デザインシステムカラーの「インディゴ」と「エメラルド」の選定完了。デザインガイドラインを作成する。', updatedAt: new Date(Date.now() - 7200000).toISOString(), status: 'done' }
             ];
 
             // 新規ドライブ共有リンクのサンプルデータ
@@ -1581,7 +1583,7 @@
                     googleConfig.value = JSON.parse(storedGCalConfig);
                 }
 
-                // 移行後に新しいオブジェクトプロパティが不足している場合の補完
+                // 移行後に新しいオブジェクトプロパティ（fileUrl、メモのstatusなど）が不足している場合の補完
                 events.value.forEach(e => {
                     if (e.fileUrl === undefined) e.fileUrl = '';
                 });
@@ -1621,7 +1623,7 @@
                 initLucide();
             };
 
-            // --- 【デバッグ修正】認証初期化 (RULE 3 遵守 ＆ 匿名ログインへの堅牢な自動フォールバック) ---
+            // --- 認証初期化 (RULE 3 遵守 ＆ 匿名ログインへの堅牢な自動フォールバック) ---
             const initAuth = async () => {
                 if (!auth) return;
                 
@@ -1643,7 +1645,6 @@
                     console.log("Firebase Authenticated anonymously successfully.");
                 } catch (e) {
                     console.error("Anonymous authentication failed:", e);
-                    showToast("同期サーバーの認証プロセスに失敗したため、ローカル保存で動作します: " + e.message);
                 }
             };
 
@@ -1871,22 +1872,31 @@
                 }
             };
 
+            // 【デバッグ修正】Firebaseが未設定のローカル環境や、認証待機中の場合でも即時に画面にコードを表示できるように修正
             const connectToRoom = (roomId, isAutoBoot = false) => {
-                if (!db) {
-                    showToast("同期用Firebaseサーバーが設定されていないか、オフライン実行中です。バックアップJSONエクスポート機能をご活用ください。");
+                const cleanedRoomId = roomId.toUpperCase().trim();
+                currentRoomId.value = cleanedRoomId;
+                localStorage.setItem('chronos_active_room_id', cleanedRoomId);
+
+                // 1. 同期用Firebaseサーバーが未設定、または認証されていない場合の「ローカルデモ同期」フォールバック
+                if (!db || !firebaseUser.value) {
+                    isRoomLoading.value = false;
+                    if (!isAutoBoot) {
+                        showToast(`【ローカルデモ同期】共有コード「${cleanedRoomId}」を設定しました。Firebaseコンフィグが設定された本番環境に公開すると、他の端末と完全同期できます！`);
+                    }
+                    nextTick(() => {
+                        initLucide();
+                    });
                     return;
                 }
-                if (!firebaseUser.value) {
-                    showToast("同期サーバーの認証プロセスを待機しています。数秒後に再試行してください。");
-                    return;
-                }
+
+                // 2. クラウド同期サーバー(Firestore)が接続可能な場合の本物の同期処理
                 isRoomLoading.value = true;
                 
                 if (unsubscribeRoomListener) {
                     unsubscribeRoomListener();
                 }
 
-                currentRoomId.value = roomId.toUpperCase().trim();
                 const roomDocRef = doc(db, 'artifacts', appId, 'public', 'data', 'rooms', currentRoomId.value);
 
                 // RULE 2: No Complex Queries
@@ -1923,17 +1933,16 @@
                             showToast(`新しい同期コード「${currentRoomId.value}」をサーバーに開設しました。`);
                         }
                     }
-                    localStorage.setItem('chronos_active_room_id', currentRoomId.value);
                 }, (error) => {
                     isRoomLoading.value = false;
                     showToast("同期エラー: " + error.message);
                 });
             };
 
-            // 【デバッグ修正】衝突防止のため、ランダム英数字6文字（21億通り）を生成するように改善
+            // 衝突防止のため、ランダム英数字6文字（21億通り）を生成するように改善
             const createNewShareRoom = () => {
                 const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
-                let randomCode = 'CH-';
+                let randomCode = '';
                 for (let i = 0; i < 6; i++) {
                     randomCode += chars.charAt(Math.floor(Math.random() * chars.length));
                 }
