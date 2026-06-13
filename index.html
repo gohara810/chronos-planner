@@ -1367,8 +1367,14 @@
 
     const appId = getGlobalVar('__app_id') || 'chronos-planner-v3';
     
-    let firebaseConfig = null;
-    const configRaw = getGlobalVar('__firebase_config');
+    let firebaseConfig = {
+  	apiKey: "AIzaSyB2jo2rAuLefytds2yFKGuvTKlsTan_kKM",
+  	authDomain: "my-chronos-planner.firebaseapp.com",
+  	projectId: "my-chronos-planner",
+  	storageBucket: "my-chronos-planner.firebasestorage.app",
+  	messagingSenderId: "236852212607",
+  	appId: "1:236852212607:web:e5ec70b2908f14fe67e04a"
+	};
     if (configRaw) {
         try {
             firebaseConfig = typeof configRaw === 'string' ? JSON.parse(configRaw) : configRaw;
